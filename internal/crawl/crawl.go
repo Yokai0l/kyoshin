@@ -52,10 +52,11 @@ type Config struct {
 
 // Page is one fetched, parsed HTML page.
 type Page struct {
-	URL   string   // the URL we requested
-	Depth int      // link hops from the start URL
-	Text  string   // visible text, with script/style/etc. removed
-	Links []string // absolute, in-scope-agnostic links found on the page
+	URL     string   // the URL we requested
+	Depth   int      // link hops from the start URL
+	Text    string   // visible text, with script/style/etc. removed
+	Links   []string // absolute, in-scope-agnostic links found on the page
+	Mailtos []string // raw mailto: hrefs found on the page (for email extraction)
 }
 
 // Result is everything one crawl collected.
@@ -319,11 +320,12 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 
 	// Resolve links against the final URL, after any in-scope redirects.
 	base := resp.Request.URL
-	text, links, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
+	text, links, mailtos, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return p, fmt.Errorf("parse %s: %w", it.url, err)
 	}
 	p.Text = text
 	p.Links = links
+	p.Mailtos = mailtos
 	return p, nil
 }

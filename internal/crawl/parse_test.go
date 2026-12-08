@@ -31,7 +31,7 @@ func TestExtractPageText(t *testing.T) {
 <body><h1>Acme Widgets</h1><p>Durable gadgets for everyone.</p>
 <noscript>please enable javascript</noscript></body></html>`
 
-	text, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	text, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestExtractPageLinks(t *testing.T) {
 <a href="javascript:void(0)">js</a>
 </body></html>`
 
-	_, links, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
+	_, links, mailtos, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +88,10 @@ func TestExtractPageLinks(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("foo.html should appear once after de-dup, got %d", n)
+	}
+
+	// The mailto: link is surfaced separately for email extraction, not as a link.
+	if !containsExact(mailtos, "mailto:a@b.com") {
+		t.Errorf("mailtos missing \"mailto:a@b.com\"; got %v", mailtos)
 	}
 }

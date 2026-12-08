@@ -31,10 +31,10 @@ var elementsSkippedForText = map[atom.Atom]bool{
 // base is the URL the document was fetched from; relative links resolve against
 // it unless the document carries a <base href>, which (per the HTML spec) wins.
 // Links are de-duplicated within the page to keep the frontier tidy.
-func extractPage(base *url.URL, r io.Reader) (text string, links []string, err error) {
+func extractPage(base *url.URL, r io.Reader) (text string, links []string, mailtos []string, err error) {
 	doc, err := html.Parse(r)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 
 	var (
@@ -82,6 +82,10 @@ func extractPage(base *url.URL, r io.Reader) (text string, links []string, err e
 	}
 	seen := make(map[string]struct{}, len(raw))
 	for _, href := range raw {
+		if isMailtoHref(href) {
+			mailtos = append(mailtos, strings.TrimSpace(href))
+			continue
+		}
 		abs := resolveLink(eff, href)
 		if abs == "" {
 			continue
@@ -92,7 +96,13 @@ func extractPage(base *url.URL, r io.Reader) (text string, links []string, err e
 		seen[abs] = struct{}{}
 		links = append(links, abs)
 	}
-	return sb.String(), links, nil
+	return sb.String(), links, mailtos, nil
+}
+
+// isMailtoHref reports whether href is a mailto: link (case-insensitive scheme).
+func isMailtoHref(href string) bool {
+	h := strings.TrimSpace(href)
+	return len(h) >= 7 && strings.EqualFold(h[:7], "mailto:")
 }
 
 // attrVal returns the value of the named attribute on an element node.
