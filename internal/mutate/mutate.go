@@ -15,9 +15,15 @@ import (
 	"unicode/utf8"
 )
 
-// maxYearSpan caps the width of a -years range so a typo like "1-999999" cannot
-// blow up memory. Password-relevant years span a few decades at most.
-const maxYearSpan = 200
+// Year bounds for -years. Every endpoint must be a plausible year in
+// [minYear, maxYear], and a single range may span at most maxYearSpan years.
+// Bounding the endpoints is also what keeps the span check overflow-safe (both
+// ends stay small ints), so a typo like "1-999999" cannot blow up memory.
+const (
+	maxYearSpan = 200
+	minYear     = 0
+	maxYear     = 9999
+)
 
 // DefaultSuffixes are the common password tails appended when mutating.
 var DefaultSuffixes = []string{"!", "123"}
@@ -94,7 +100,8 @@ func Expand(counts map[string]int, opts Options) map[string]int {
 // ParseYears parses a -years value into a sorted, de-duplicated list of years.
 // It accepts comma-separated items, each either a single year ("2024") or an
 // inclusive range ("2019-2024"; low and high may be given in either order). An
-// empty string yields no years; a range wider than maxYearSpan is rejected.
+// empty string yields no years. Every endpoint must be a plausible year in
+// [minYear, maxYear], and a single range may span at most maxYearSpan years.
 func ParseYears(s string) ([]int, error) {
 	set := make(map[int]struct{})
 	for _, part := range strings.Split(s, ",") {
@@ -111,6 +118,9 @@ func ParseYears(s string) ([]int, error) {
 			if a > b {
 				a, b = b, a
 			}
+			if a < minYear || b > maxYear {
+				return nil, fmt.Errorf("year range %q out of range (%d-%d)", part, minYear, maxYear)
+			}
 			if b-a > maxYearSpan {
 				return nil, fmt.Errorf("year range %q too wide (max %d years)", part, maxYearSpan)
 			}
@@ -121,6 +131,9 @@ func ParseYears(s string) ([]int, error) {
 			y, err := strconv.Atoi(part)
 			if err != nil {
 				return nil, fmt.Errorf("bad year %q", part)
+			}
+			if y < minYear || y > maxYear {
+				return nil, fmt.Errorf("year %q out of range (%d-%d)", part, minYear, maxYear)
 			}
 			set[y] = struct{}{}
 		}

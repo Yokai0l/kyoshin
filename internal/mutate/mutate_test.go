@@ -75,6 +75,7 @@ func TestParseYears(t *testing.T) {
 		{"2021-2019", []int{2019, 2020, 2021}},  // reversed range
 		{"2023, 2021, 2021", []int{2021, 2023}}, // dedup + sort
 		{"2020,2022-2023", []int{2020, 2022, 2023}},
+		{"0,9999", []int{0, 9999}}, // endpoint bounds are inclusive
 	}
 	for _, c := range ok {
 		got, err := ParseYears(c.in)
@@ -87,7 +88,13 @@ func TestParseYears(t *testing.T) {
 		}
 	}
 
-	bad := []string{"20x4", "2019-", "-2020", "2019-2024-2025", "1-100000"}
+	bad := []string{
+		"20x4", "2019-", "-2020", "2019-2024-2025",
+		"1-100000",  // endpoint above maxYear
+		"99999",     // single year above maxYear
+		"1000-9999", // valid endpoints but span exceeds maxYearSpan
+		"5--150",    // negative endpoint: Cut splits on the first '-'
+	}
 	for _, in := range bad {
 		if _, err := ParseYears(in); err == nil {
 			t.Errorf("ParseYears(%q): want error, got nil", in)

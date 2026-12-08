@@ -288,12 +288,19 @@ context → options → choice → why.
   count wins (max, not sum), so a variant can never outrank its most common
   source. The map is rebuilt, not mutated in place.
 
-### Years: parsing and a safety cap
+### Years: parsing and safety bounds
 - `-years` accepts a comma list and inclusive ranges (`2019-2026`, either
   order). The default, when `-mutate` is given without `-years`, is the last ~10
   years (computed from the current year in cmd, so the pure mutate package stays
-  deterministic and testable). A range wider than 200 years is rejected, so a
-  typo like `1-999999` cannot blow up memory.
+  deterministic and testable). Every endpoint must be a plausible year in
+  `0..9999`, and a single range may span at most 200 years.
+- The endpoint bound is what makes the span cap sound. `strings.Cut` splits a
+  range on the *first* `-`, so a crafted input like `5--9223372036854775808`
+  landed `math.MinInt64` in the high end; after the low/high swap `b-a`
+  overflowed int64 to a negative value, slipped past the width check, and drove
+  a ~9×10¹⁸-iteration fill loop — an instant OOM at startup, since cmd validates
+  `-years` before crawling. Bounding both ends to real years closes that and
+  rejects nonsensical negative years outright. (Found by the v1.1 review.)
 
 ### Leetspeak and capitalization are rune-safe
 - `Leet` uses a single `strings.Replacer` over both cases. `Capitalize`
