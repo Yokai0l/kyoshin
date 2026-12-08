@@ -269,3 +269,34 @@ context → options → choice → why.
   clean, pipeable wordlist. The writer sorts alphabetically for stable output,
   like emails, and `WriteEmails`/`WriteUsernames` now share one
   `writeSortedLines` helper.
+
+## 2026-12-09 — Stage 6 (v1.1): mutation (internal/mutate)
+
+### What -mutate does, and what it refuses to do
+- `-mutate` expands the wordlist with four independent transformations of each
+  base word: a configurable year range (`-years`), basic leetspeak (a@ o0 e3
+  s$), first-letter capitalization, and the common suffixes `!` and `123`.
+  Transformations are applied to the base word only — never combined with each
+  other — because combinatorial mutation is exactly the rule-engine job the
+  build plan lists as a non-goal. hashcat and John do that far better; the
+  README says so and the wordlist is meant to pipe into them.
+
+### Frequency is preserved through expansion
+- `Expand` returns a new word→count map rather than a flat list, so the existing
+  `-sort freq` / `-count` output path is unchanged. Each variant inherits its
+  base word's frequency; when two base words produce the same variant the higher
+  count wins (max, not sum), so a variant can never outrank its most common
+  source. The map is rebuilt, not mutated in place.
+
+### Years: parsing and a safety cap
+- `-years` accepts a comma list and inclusive ranges (`2019-2026`, either
+  order). The default, when `-mutate` is given without `-years`, is the last ~10
+  years (computed from the current year in cmd, so the pure mutate package stays
+  deterministic and testable). A range wider than 200 years is rejected, so a
+  typo like `1-999999` cannot blow up memory.
+
+### Leetspeak and capitalization are rune-safe
+- `Leet` uses a single `strings.Replacer` over both cases. `Capitalize`
+  upper-cases the first rune via `utf8.DecodeRuneInString`, so a multi-byte
+  initial is never split. A word with nothing to change (no a/o/e/s, already
+  capitalized) de-dupes back to itself rather than emitting a redundant line.

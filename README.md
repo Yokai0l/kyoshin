@@ -85,6 +85,8 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
 | `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
 | `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
+| `-mutate` | `false` | Expand the wordlist with simple mutations (years, leetspeak, capitalization, `!`/`123`) |
+| `-years` | — | When mutating, years to append: range `2019-2026` or list `2023,2024` (default: the last ~10 years) |
 
 Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
@@ -124,13 +126,25 @@ frontier while stateless workers fetch and parse, so the crawler is race-free by
 construction rather than by locking. [`DECISIONS.md`](DECISIONS.md) records the
 reasoning behind every non-obvious choice.
 
-## Mutation is the cracker's job
+## Mutation (`-mutate`) — convenience, not a rule engine
 
-`cobweb` deliberately does **not** implement a hashcat/John-style rule engine
-(leetspeak, year suffixes, case mangling). Those tools do candidate mutation far
-better and are already in the pipeline. Generate the base wordlist here, then
-let your cracker's rules do the rest. A small convenience `-mutate` option is
-planned for v1.1 with the same advice.
+`cobweb` is **not** a hashcat/John-style rule engine, by design: those tools do
+candidate mutation far better and your hashes pipe into them anyway. As a
+convenience for quick, tool-free output, `-mutate` expands the wordlist with a
+few independent transformations of each word:
+
+- a year range (`-years`, default the last ~10 years): `acme` → `acme2024`;
+- basic leetspeak (a→@, o→0, e→3, s→$): `acme` → `@cm3`;
+- first-letter capitalization: `acme` → `Acme`;
+- common suffixes: `acme!`, `acme123`.
+
+```sh
+cobweb -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
+```
+
+Each mutation is applied independently to the base word (no combinations) — for
+anything heavier, use hashcat/John rules. Variants inherit their base word's
+frequency, so `-sort freq` still orders by how common the source word was.
 
 ## Development
 
@@ -146,9 +160,9 @@ Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/ext
 
 ## Status
 
-Early development. The crawler, word extraction, email extraction, output and
-username derivation (`-u`/`-names`) are implemented and tested. An optional
-`-mutate` pass is the last v1.1 piece, landing next.
+Early development. v1 (crawl, word/email extraction, output) plus the v1.1
+additions — username derivation (`-u`/`-names`) and optional mutation
+(`-mutate`) — are implemented and tested.
 
 ## License
 

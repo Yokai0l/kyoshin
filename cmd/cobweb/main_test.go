@@ -199,3 +199,34 @@ func TestRunWritesUsernames(t *testing.T) {
 		t.Errorf("usernames leaked into stdout wordlist:\n%s", out.String())
 	}
 }
+
+func TestRunMutateExpandsWordlist(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>acme acme secret</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-min", "3", "-mutate", "-years", "2024", "-sort", "alpha", srv.URL},
+		&out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+
+	lines := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		lines[l] = true
+	}
+	// Each base word plus its independent mutations (capitalize, leet, year, !/123).
+	for _, want := range []string{
+		"acme", "Acme", "@cm3", "acme2024", "acme!", "acme123",
+		"secret", "Secret", "$3cr3t", "secret2024", "secret!", "secret123",
+	} {
+		if !lines[want] {
+			t.Errorf("mutated wordlist missing %q; got:\n%s", want, out.String())
+		}
+	}
+}

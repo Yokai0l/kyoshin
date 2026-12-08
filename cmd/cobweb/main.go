@@ -22,6 +22,7 @@ import (
 
 	"github.com/Yokai0l/cobweb/internal/crawl"
 	"github.com/Yokai0l/cobweb/internal/extract"
+	"github.com/Yokai0l/cobweb/internal/mutate"
 	"github.com/Yokai0l/cobweb/internal/output"
 )
 
@@ -90,6 +91,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 		uFile = fs.String("u", "", "write candidate usernames (from email local-parts and -names) to this file")
 		names = fs.String("names", "", "comma-separated real names to expand into usernames (first.last, flast, f.last, firstl)")
+
+		mutateOn = fs.Bool("mutate", false, "expand the wordlist with simple mutations (years, leetspeak, capitalization, !/123 suffixes)")
+		yearsArg = fs.String("years", "", "when mutating, years to append: range \"2019-2026\" or list \"2023,2024\" (default: the last 10 years)")
 	)
 	hdr := &headerFlag{}
 	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
@@ -125,6 +129,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
+	}
+
+	// Validate -years up front (before crawling) so a typo fails fast. The
+	// default range, when -mutate is given without -years, is the last 10 years.
+	var mutateOpts mutate.Options
+	if *mutateOn {
+		ys := *yearsArg
+		if ys == "" {
+			y := time.Now().Year()
+			ys = fmt.Sprintf("%d-%d", y-10, y)
+		}
+		years, yerr := mutate.ParseYears(ys)
+		if yerr != nil {
+			fmt.Fprintf(stderr, "error: %v\n", yerr)
+			return 2
+		}
+		mutateOpts = mutate.Options{
+			Years:      years,
+			Leet:       true,
+			Capitalize: true,
+			Suffixes:   mutate.DefaultSuffixes,
+		}
 	}
 
 	cfg := crawl.Config{
@@ -178,6 +204,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	counts := counter.Counts()
 	found := emails.Emails()
+
+	// Optional mutation expands the wordlist: each base word keeps its frequency
+	// and its variants inherit it (see internal/mutate).
+	if *mutateOn {
+		counts = mutate.Expand(counts, mutateOpts)
+	}
 
 	// Wordlist: stdout by default, or the -w file. internal/output owns the
 	// ordering (-sort) and the optional -count prefix.
@@ -261,9 +293,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	extra := ""
 	if *uFile != "" || *names != "" {
-		extra = fmt.Sprintf(", %d usernames", usernameCount)
+		extra += fmt.Sprintf(", %d usernames", usernameCount)
 	}
-	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words, %d emails%s in %s\n",
-		status, len(result.Pages), counter.Total(), len(found), extra, elapsed)
+	if *mutateOn {
+		extra += " (mutated)"
+	}
+	fmt.Fprintf(stderr, "%s: crawled %d pages, %d words, %d emails%s in %s\n",
+		status, len(result.Pages), len(counts), len(found), extra, elapsed)
 	return 0
 }
