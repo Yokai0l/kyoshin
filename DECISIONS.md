@@ -171,3 +171,30 @@ context → options → choice → why.
 - Emails are **previewed on stderr** (sorted) and counted in the summary line;
   stdout stays the wordlist so it still pipes cleanly. The real `-e <file>`
   writer lands in stage 5.4.
+
+## 2026-12-08 — Stage 5.4: output (internal/output)
+
+### A dedicated output package
+- All result formatting — wordlist ordering, the `-count` prefix, and writing
+  emails — lives in `internal/output` behind `WriteWordlist`/`WriteEmails`, so
+  `cmd` stays a thin wiring layer and the formatting is unit-tested directly
+  against an in-memory buffer (no process or network needed).
+
+### Sorting
+- `-sort` defaults to **freq** (most frequent first), which is what you want
+  feeding a cracker: the likeliest passwords come first. Equal frequencies break
+  **alphabetically**, so the output is byte-for-byte deterministic even though
+  Go map iteration is randomized. `-sort alpha` gives a plain alphabetical list.
+
+### -count is for people, not pipes
+- `-count` prefixes each line with "<freq> <word>". It is for eyeballing which
+  words dominate a site, explicitly *not* for piping into hashcat/John — those
+  want bare words, which is the default.
+
+### Where results go
+- Wordlist: stdout by default (so `cobweb ... | hashcat` works), or the `-w`
+  file. Emails: the `-e` file if given, otherwise a short stderr preview. This
+  mirrors the wordlist (default stream, flag redirects to a file) and keeps
+  stdout a clean wordlist regardless of email output.
+- Output files are created/truncated with `os.Create`; failing to open or write
+  one is a hard error (exit 1), not a silent skip.
