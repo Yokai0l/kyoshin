@@ -242,12 +242,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	} else if len(found) > 0 {
-		preview := append([]string(nil), found...)
-		sort.Strings(preview)
-		fmt.Fprintf(stderr, "emails (%d):\n", len(found))
-		for _, e := range preview {
-			fmt.Fprintf(stderr, "  %s\n", e)
-		}
+		previewList(stderr, "emails", found)
 	}
 
 	// Candidate usernames (opt-in): from the local part of collected emails,
@@ -278,12 +273,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 		case len(list) > 0:
-			preview := append([]string(nil), list...)
-			sort.Strings(preview)
-			fmt.Fprintf(stderr, "usernames (%d):\n", len(list))
-			for _, u := range preview {
-				fmt.Fprintf(stderr, "  %s\n", u)
-			}
+			previewList(stderr, "usernames", list)
 		}
 	}
 
@@ -301,4 +291,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "%s: crawled %d pages, %d words, %d emails%s in %s\n",
 		status, len(result.Pages), len(counts), len(found), extra, elapsed)
 	return 0
+}
+
+// previewList prints a sorted "<label> (<n>):" block to w, each item indented
+// two spaces. It backs the stderr previews of emails and usernames shown when
+// no output file was given.
+func previewList(w io.Writer, label string, items []string) {
+	sorted := append([]string(nil), items...)
+	sort.Strings(sorted)
+	fmt.Fprintf(w, "%s (%d):\n", label, len(sorted))
+	for _, s := range sorted {
+		fmt.Fprintf(w, "  %s\n", s)
+	}
 }

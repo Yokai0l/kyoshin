@@ -230,3 +230,34 @@ func TestRunMutateExpandsWordlist(t *testing.T) {
 		}
 	}
 }
+
+func TestRunPreviewsUsernamesOnStderr(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>no emails here</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	// -names without -u: usernames are previewed on stderr, not written to a file.
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-names", "Jane Doe", srv.URL},
+		&out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	es := errb.String()
+	if !strings.Contains(es, "usernames (4):") {
+		t.Errorf("stderr should preview a usernames count; got:\n%s", es)
+	}
+	for _, want := range []string{"jane.doe", "jdoe", "j.doe", "janed"} {
+		if !strings.Contains(es, want) {
+			t.Errorf("stderr preview missing %q; got:\n%s", want, es)
+		}
+	}
+	// No -u, so usernames never reach the stdout wordlist.
+	if strings.Contains(out.String(), "jane.doe") {
+		t.Errorf("usernames leaked into stdout:\n%s", out.String())
+	}
+}
