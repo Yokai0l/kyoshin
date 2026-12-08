@@ -1,0 +1,17 @@
+# Compiled binary (built with `go build -o cobweb ./cmd/cobweb`)
+/cobweb
+/cobweb.exe
+*.exe
+*.test
+
+# Test / coverage output
+*.out
+coverage.*
+
+# Cross-compiled release artifacts
+/dist/
+
+# Editor / OS cruft
+.DS_Store
+.idea/
+.vscode/
