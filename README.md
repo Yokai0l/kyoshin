@@ -160,8 +160,8 @@ Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/ext
 
 ## Status
 
-Early development. v1 (crawl, word/email extraction, output) plus the v1.1
-additions — username derivation (`-u`/`-names`) and optional mutation
+Early development, `v0.2.0`. v1 (crawl, word/email extraction, output) plus the
+v1.1 additions — username derivation (`-u`/`-names`) and optional mutation
 (`-mutate`) — are implemented and tested.
 
 ## License

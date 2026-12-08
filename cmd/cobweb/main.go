@@ -26,7 +26,7 @@ import (
 	"github.com/Yokai0l/cobweb/internal/output"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."

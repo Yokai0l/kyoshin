@@ -307,3 +307,11 @@ context → options → choice → why.
   upper-cases the first rune via `utf8.DecodeRuneInString`, so a multi-byte
   initial is never split. A word with nothing to change (no a/o/e/s, already
   capitalized) de-dupes back to itself rather than emitting a redundant line.
+
+### v0.2.0 is tagged locally
+- v1.1 (usernames + mutation) ships as `v0.2.0` — a minor bump over `v0.1.0`,
+  since it adds features without breaking the v1 CLI. Like `v0.1.0` it is a
+  local annotated tag only, not pushed. Before tagging, the two confirmed
+  findings from the v1.1 adversarial review were fixed: the `ParseYears`
+  overflow above, and a duplicated emails/usernames stderr preview (now a shared
+  `previewList` helper, mirroring `writeSortedLines`).
