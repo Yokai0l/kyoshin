@@ -16,10 +16,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Yokai0l/cobweb/internal/crawl"
+	"github.com/Yokai0l/cobweb/internal/extract"
 )
 
 const version = "0.1.0-dev"
@@ -74,6 +76,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
+
+		minLen      = fs.Int("min", 3, "minimum word length (shorter words are dropped)")
+		maxLen      = fs.Int("max", 0, "maximum word length (0 = no maximum)")
+		lower       = fs.Bool("lower", false, "lowercase all words")
+		withNumbers = fs.Bool("with-numbers", false, "keep words containing digits")
 	)
 	hdr := &headerFlag{}
 	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
@@ -144,19 +151,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// Stage 5.1 placeholder output: word/email extraction (5.2/5.3) and the
-	// wordlist writers (5.4) do not exist yet, so we print the set of pages
-	// crawled — sorted, so the output is identical across runs. The eventual
-	// tool prints the wordlist here instead.
-	urls := result.URLs()
-	for _, u := range urls {
-		fmt.Fprintln(stdout, u)
+	// Extract candidate words from every page's visible text and count them.
+	// The output stage (5.4) adds -sort/-count and the -w/-e file writers; for
+	// now we print the distinct words alphabetically, which is deterministic
+	// across runs.
+	opts := extract.Options{Min: *minLen, Max: *maxLen, Lower: *lower, WithNumbers: *withNumbers}
+	counter := extract.NewCounter(opts)
+	for i := range result.Pages {
+		counter.Add(result.Pages[i].Text)
+	}
+	counts := counter.Counts()
+	words := make([]string, 0, len(counts))
+	for w := range counts {
+		words = append(words, w)
+	}
+	sort.Strings(words)
+	for _, w := range words {
+		fmt.Fprintln(stdout, w)
 	}
 
 	status := "done"
 	if result.Stopped {
 		status = "interrupted"
 	}
-	fmt.Fprintf(stderr, "%s: crawled %d pages in %s\n", status, len(urls), elapsed)
+	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words in %s\n", status, len(result.Pages), len(words), elapsed)
 	return 0
 }

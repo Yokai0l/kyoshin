@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -58,14 +59,14 @@ func TestRunRejectsBadScope(t *testing.T) {
 	}
 }
 
-func TestRunCrawlsAndPrintsSortedURLs(t *testing.T) {
+func TestRunCrawlsAndExtractsWords(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
 		case "/":
-			io.WriteString(w, `<html><body><a href="/a">a</a></body></html>`)
+			io.WriteString(w, `<html><body><h1>Alpha Bravo</h1><a href="/a">link</a></body></html>`)
 		case "/a":
-			io.WriteString(w, `<html><body>done</body></html>`)
+			io.WriteString(w, `<html><body>Charlie Delta Hi</body></html>`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -74,14 +75,24 @@ func TestRunCrawlsAndPrintsSortedURLs(t *testing.T) {
 	defer srv.Close()
 
 	var out, errb strings.Builder
-	code := run(context.Background(), []string{"-depth", "1", srv.URL}, &out, &errb)
+	code := run(context.Background(), []string{"-depth", "1", "-min", "3", srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
+
 	got := out.String()
-	for _, want := range []string{srv.URL, srv.URL + "/a"} {
+	for _, want := range []string{"Alpha", "Bravo", "Charlie", "Delta", "link"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("stdout missing crawled URL %q; got:\n%s", want, got)
+			t.Errorf("wordlist missing %q; got:\n%s", want, got)
 		}
+	}
+	// "Hi" is two characters, below -min 3, so it must be filtered out.
+	if strings.Contains(got, "Hi") {
+		t.Errorf("wordlist should not contain the 2-letter word \"Hi\"; got:\n%s", got)
+	}
+	// Output is one word per line, alphabetically sorted.
+	lines := strings.Fields(got)
+	if !sort.StringsAreSorted(lines) {
+		t.Errorf("wordlist is not alphabetically sorted: %v", lines)
 	}
 }
