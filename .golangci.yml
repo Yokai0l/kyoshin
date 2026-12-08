@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  default: standard
+  settings:
+    errcheck:
+      # errcheck stays strict in production code (deferred Close calls ignore
+      # their return explicitly with `_ =` at the call site). Excluded here are
+      # only writes whose failure a CLI cannot act on: diagnostic writes to
+      # stderr/stdout via fmt.Fprint*, and writes to in-memory fixtures in tests
+      # via io.WriteString.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - io.WriteString

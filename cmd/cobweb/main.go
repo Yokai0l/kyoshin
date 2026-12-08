@@ -25,7 +25,7 @@ import (
 	"github.com/Yokai0l/cobweb/internal/output"
 )
 
-const version = "0.1.0-dev"
+const version = "0.1.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -185,7 +185,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: creating -w file: %v\n", ferr)
 			return 1
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		wordlistW = f
 	}
 	if werr := output.WriteWordlist(wordlistW, counts, output.WordlistOptions{Sort: sortMode, Count: *count}); werr != nil {
@@ -201,7 +201,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: creating -e file: %v\n", ferr)
 			return 1
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if eerr := output.WriteEmails(f, found); eerr != nil {
 			fmt.Fprintf(stderr, "error: writing emails: %v\n", eerr)
 			return 1

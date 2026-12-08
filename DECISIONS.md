@@ -198,3 +198,47 @@ context → options → choice → why.
   stdout a clean wordlist regardless of email output.
 - Output files are created/truncated with `os.Create`; failing to open or write
   one is a hard error (exit 1), not a silent skip.
+
+## 2026-12-09 — Stage 5.5: v1 wrap-up
+
+### License: Apache-2.0
+- Context: the build plan specifies Apache-2.0; worth recording why it fits.
+- Choice: Apache-2.0, the verbatim upstream text in `LICENSE`.
+- Why: permissive like MIT, but it adds an explicit patent grant and a clear
+  contribution clause — the sensible default for a security tool that others may
+  build on and redistribute.
+
+### CI mirrors the checks run by hand
+- `.github/workflows/ci.yml` runs, on push and PR: `go vet`; `go test -race`;
+  golangci-lint; govulncheck; and a cross-compile matrix for linux/amd64,
+  linux/arm64, darwin/arm64 and windows/amd64 with `CGO_ENABLED=0`. The tool is
+  pure Go (no cgo), so the one-static-binary promise holds on every target.
+- The workflow is committed but has not run anywhere: nothing is pushed to
+  GitHub yet (local-only build). It runs the first time the repo is pushed.
+
+### golangci-lint config
+- `.golangci.yml` enables the standard linter set. errcheck stays strict in
+  production code: the deferred `Close` calls (output files, the HTTP response
+  body) explicitly ignore their return with `_ =` at the call site. The config
+  excludes only writes whose failure a CLI cannot act on — diagnostic writes to
+  stderr (`fmt.Fprint*`) and writes to in-memory fixtures in tests
+  (`io.WriteString`).
+
+### Local verification stands in for "CI green"
+- The plan gates the `v0.1.0` tag on CI being green. CI cannot run without a
+  push, so the tag is cut only after the same checks pass locally: gofmt,
+  `go vet`, `go test -race`, govulncheck, and a real cross-compile of all four
+  targets.
+
+### Clearing the vulnerabilities govulncheck found
+- The first local govulncheck run flagged 10 standard-library vulnerabilities
+  the code actually reaches (via `net/http` and `crypto/x509`), all fixed in
+  go1.27.2–go1.27.4; the base toolchain was go1.27.1. The fix is real, not a
+  suppression: pin `toolchain go1.27.4` in go.mod so every build picks up the
+  patched standard library, and bump the one dependency to `golang.org/x/net`
+  v0.64.0. govulncheck is clean afterwards. For a tool whose whole job is
+  security work, shipping with known-reachable stdlib CVEs was not an option.
+
+### Version string and tag are local
+- `cmd/cobweb` reports `0.1.0`. `v0.1.0` is created as a local annotated git tag
+  only; it is not pushed, consistent with the standing local-only constraint.
