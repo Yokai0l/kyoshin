@@ -22,6 +22,7 @@ import (
 
 	"github.com/Yokai0l/cobweb/internal/crawl"
 	"github.com/Yokai0l/cobweb/internal/extract"
+	"github.com/Yokai0l/cobweb/internal/output"
 )
 
 const version = "0.1.0-dev"
@@ -81,6 +82,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		maxLen      = fs.Int("max", 0, "maximum word length (0 = no maximum)")
 		lower       = fs.Bool("lower", false, "lowercase all words")
 		withNumbers = fs.Bool("with-numbers", false, "keep words containing digits")
+
+		wFile   = fs.String("w", "", "write the wordlist to this file instead of stdout")
+		eFile   = fs.String("e", "", "write collected emails to this file")
+		sortStr = fs.String("sort", "freq", "wordlist order: freq | alpha")
+		count   = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
 	)
 	hdr := &headerFlag{}
 	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
@@ -108,6 +114,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	startURL := rest[0]
 
 	mode, err := crawl.ParseScopeMode(*scopeStr)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+	sortMode, err := output.ParseSortMode(*sortStr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
@@ -151,10 +162,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// Extract candidate words and email addresses from every page. Words go to
-	// stdout (the wordlist); emails are previewed on stderr. The output stage
-	// (5.4) adds -sort/-count and the -w/-e file writers; for now the wordlist
-	// is printed alphabetically, which is deterministic across runs.
+	// Extract candidate words and email addresses from every crawled page.
 	opts := extract.Options{Min: *minLen, Max: *maxLen, Lower: *lower, WithNumbers: *withNumbers}
 	counter := extract.NewCounter(opts)
 	emails := extract.NewEmailSet()
@@ -165,22 +173,44 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			emails.AddMailto(m)
 		}
 	}
-
 	counts := counter.Counts()
-	words := make([]string, 0, len(counts))
-	for w := range counts {
-		words = append(words, w)
+	found := emails.Emails()
+
+	// Wordlist: stdout by default, or the -w file. internal/output owns the
+	// ordering (-sort) and the optional -count prefix.
+	wordlistW := stdout
+	if *wFile != "" {
+		f, ferr := os.Create(*wFile)
+		if ferr != nil {
+			fmt.Fprintf(stderr, "error: creating -w file: %v\n", ferr)
+			return 1
+		}
+		defer f.Close()
+		wordlistW = f
 	}
-	sort.Strings(words)
-	for _, w := range words {
-		fmt.Fprintln(stdout, w)
+	if werr := output.WriteWordlist(wordlistW, counts, output.WordlistOptions{Sort: sortMode, Count: *count}); werr != nil {
+		fmt.Fprintf(stderr, "error: writing wordlist: %v\n", werr)
+		return 1
 	}
 
-	found := emails.Emails()
-	sort.Strings(found)
-	if len(found) > 0 {
+	// Emails: the -e file if given, otherwise a short preview on stderr. Either
+	// way stdout stays a clean, pipeable wordlist.
+	if *eFile != "" {
+		f, ferr := os.Create(*eFile)
+		if ferr != nil {
+			fmt.Fprintf(stderr, "error: creating -e file: %v\n", ferr)
+			return 1
+		}
+		defer f.Close()
+		if eerr := output.WriteEmails(f, found); eerr != nil {
+			fmt.Fprintf(stderr, "error: writing emails: %v\n", eerr)
+			return 1
+		}
+	} else if len(found) > 0 {
+		preview := append([]string(nil), found...)
+		sort.Strings(preview)
 		fmt.Fprintf(stderr, "emails (%d):\n", len(found))
-		for _, e := range found {
+		for _, e := range preview {
 			fmt.Fprintf(stderr, "  %s\n", e)
 		}
 	}
@@ -190,6 +220,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		status = "interrupted"
 	}
 	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words, %d emails in %s\n",
-		status, len(result.Pages), len(words), len(found), elapsed)
+		status, len(result.Pages), counter.Total(), len(found), elapsed)
 	return 0
 }

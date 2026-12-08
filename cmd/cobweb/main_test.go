@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -75,7 +77,7 @@ func TestRunCrawlsAndExtractsWords(t *testing.T) {
 	defer srv.Close()
 
 	var out, errb strings.Builder
-	code := run(context.Background(), []string{"-depth", "1", "-min", "3", srv.URL}, &out, &errb)
+	code := run(context.Background(), []string{"-depth", "1", "-min", "3", "-sort", "alpha", srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
@@ -116,5 +118,46 @@ func TestRunCollectsEmails(t *testing.T) {
 		if !strings.Contains(es, want) {
 			t.Errorf("stderr missing email %q; got:\n%s", want, es)
 		}
+	}
+}
+
+func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>alpha alpha beta contact ops@acme.test</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	wFile := filepath.Join(dir, "words.txt")
+	eFile := filepath.Join(dir, "emails.txt")
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-min", "3", "-count", "-w", wFile, "-e", eFile, srv.URL},
+		&out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+
+	// -w redirects the wordlist off stdout.
+	if out.Len() != 0 {
+		t.Errorf("stdout should be empty when -w is set, got:\n%s", out.String())
+	}
+	wl, err := os.ReadFile(wFile)
+	if err != nil {
+		t.Fatalf("read wordlist file: %v", err)
+	}
+	// "alpha" occurs twice, so with -count and the default freq sort it leads.
+	if !strings.HasPrefix(string(wl), "2 alpha\n") {
+		t.Errorf("wordlist file should start with \"2 alpha\"; got:\n%s", wl)
+	}
+	em, err := os.ReadFile(eFile)
+	if err != nil {
+		t.Fatalf("read email file: %v", err)
+	}
+	if strings.TrimSpace(string(em)) != "ops@acme.test" {
+		t.Errorf("email file = %q, want \"ops@acme.test\"", string(em))
 	}
 }
