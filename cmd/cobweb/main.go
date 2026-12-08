@@ -151,15 +151,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// Extract candidate words from every page's visible text and count them.
-	// The output stage (5.4) adds -sort/-count and the -w/-e file writers; for
-	// now we print the distinct words alphabetically, which is deterministic
-	// across runs.
+	// Extract candidate words and email addresses from every page. Words go to
+	// stdout (the wordlist); emails are previewed on stderr. The output stage
+	// (5.4) adds -sort/-count and the -w/-e file writers; for now the wordlist
+	// is printed alphabetically, which is deterministic across runs.
 	opts := extract.Options{Min: *minLen, Max: *maxLen, Lower: *lower, WithNumbers: *withNumbers}
 	counter := extract.NewCounter(opts)
+	emails := extract.NewEmailSet()
 	for i := range result.Pages {
 		counter.Add(result.Pages[i].Text)
+		emails.AddText(result.Pages[i].Text)
+		for _, m := range result.Pages[i].Mailtos {
+			emails.AddMailto(m)
+		}
 	}
+
 	counts := counter.Counts()
 	words := make([]string, 0, len(counts))
 	for w := range counts {
@@ -170,10 +176,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, w)
 	}
 
+	found := emails.Emails()
+	sort.Strings(found)
+	if len(found) > 0 {
+		fmt.Fprintf(stderr, "emails (%d):\n", len(found))
+		for _, e := range found {
+			fmt.Fprintf(stderr, "  %s\n", e)
+		}
+	}
+
 	status := "done"
 	if result.Stopped {
 		status = "interrupted"
 	}
-	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words in %s\n", status, len(result.Pages), len(words), elapsed)
+	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words, %d emails in %s\n",
+		status, len(result.Pages), len(words), len(found), elapsed)
 	return 0
 }

@@ -96,3 +96,25 @@ func TestRunCrawlsAndExtractsWords(t *testing.T) {
 		t.Errorf("wordlist is not alphabetically sorted: %v", lines)
 	}
 }
+
+func TestRunCollectsEmails(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>Reach us at sales@acme.test or `+
+			`<a href="mailto:admin@acme.test">admin</a></body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	es := errb.String()
+	for _, want := range []string{"sales@acme.test", "admin@acme.test"} {
+		if !strings.Contains(es, want) {
+			t.Errorf("stderr missing email %q; got:\n%s", want, es)
+		}
+	}
+}
