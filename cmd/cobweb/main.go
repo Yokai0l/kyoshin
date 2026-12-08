@@ -1,0 +1,162 @@
+// Command cobweb crawls a website you are authorized to test and builds a
+// custom wordlist from the site's own vocabulary, for feeding password crackers
+// such as hashcat or John the Ripper. This file wires command-line flags to the
+// internal/crawl engine.
+//
+// Authorized use only: run cobweb against systems you own or have explicit
+// written permission to test. See README.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/Yokai0l/cobweb/internal/crawl"
+)
+
+const version = "0.1.0-dev"
+
+const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
+	"Crawl systems you own or have explicit permission to test."
+
+func main() {
+	// Bind SIGINT to a context so Ctrl-C stops the crawl gracefully instead of
+	// killing the process and losing everything collected so far.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// headerFlag collects repeatable -H "Name: Value" flags into an http.Header.
+type headerFlag struct {
+	h http.Header
+}
+
+func (f *headerFlag) String() string { return "" }
+
+func (f *headerFlag) Set(v string) error {
+	i := strings.IndexByte(v, ':')
+	if i < 0 {
+		return fmt.Errorf("header must be in \"Name: Value\" form, got %q", v)
+	}
+	name := strings.TrimSpace(v[:i])
+	if name == "" {
+		return fmt.Errorf("header has an empty name: %q", v)
+	}
+	if f.h == nil {
+		f.h = http.Header{}
+	}
+	f.h.Add(name, strings.TrimSpace(v[i+1:]))
+	return nil
+}
+
+// run is the real entry point, written to be testable: it takes its args and
+// output streams explicitly and returns a process exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("cobweb", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		depth    = fs.Int("depth", 2, "max link hops from the start URL")
+		pages    = fs.Int("pages", 0, "max pages to fetch (0 = unlimited)")
+		workers  = fs.Int("workers", 10, "number of concurrent fetchers")
+		delay    = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
+		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
+		ua       = fs.String("ua", "cobweb/0.1", "User-Agent header")
+		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
+		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
+		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
+	)
+	hdr := &headerFlag{}
+	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "cobweb %s — custom wordlist crawler\n\n", version)
+		fmt.Fprintf(stderr, "%s\n\n", authorizedUseNotice)
+		fmt.Fprintf(stderr, "Usage:\n  cobweb [flags] <start-url>\n\nFlags:\n")
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0 // -h/-help: flag already printed usage
+		}
+		return 2
+	}
+
+	rest := fs.Args()
+	if len(rest) != 1 {
+		fmt.Fprint(stderr, "error: exactly one start URL is required\n\n")
+		fs.Usage()
+		return 2
+	}
+	startURL := rest[0]
+
+	mode, err := crawl.ParseScopeMode(*scopeStr)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+
+	cfg := crawl.Config{
+		StartURL:  startURL,
+		Depth:     *depth,
+		MaxPages:  *pages,
+		Workers:   *workers,
+		Delay:     *delay,
+		Timeout:   *timeout,
+		UserAgent: *ua,
+		Scope:     mode,
+		Headers:   hdr.h,
+		Proxy:     *proxy,
+		Insecure:  *insecure,
+		Logf: func(format string, a ...any) {
+			fmt.Fprintf(stderr, format+"\n", a...)
+		},
+	}
+
+	c, err := crawl.New(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+
+	if *insecure {
+		fmt.Fprint(stderr, "warning: TLS certificate verification disabled (-insecure)\n")
+	}
+	fmt.Fprintf(stderr, "crawling %s (scope=%s depth=%d workers=%d)\n", startURL, mode, *depth, *workers)
+
+	started := time.Now()
+	result, err := c.Run(ctx)
+	elapsed := time.Since(started).Round(time.Millisecond)
+	// A context cancellation (Ctrl-C) is a graceful stop, not a failure: we
+	// still print whatever was collected before exiting.
+	if err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+
+	// Stage 5.1 placeholder output: word/email extraction (5.2/5.3) and the
+	// wordlist writers (5.4) do not exist yet, so we print the set of pages
+	// crawled — sorted, so the output is identical across runs. The eventual
+	// tool prints the wordlist here instead.
+	urls := result.URLs()
+	for _, u := range urls {
+		fmt.Fprintln(stdout, u)
+	}
+
+	status := "done"
+	if result.Stopped {
+		status = "interrupted"
+	}
+	fmt.Fprintf(stderr, "%s: crawled %d pages in %s\n", status, len(urls), elapsed)
+	return 0
+}
