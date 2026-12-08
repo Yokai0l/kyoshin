@@ -1,0 +1,329 @@
+// Package crawl is cobweb's core: a small, dependency-light web crawler built
+// directly on the Go standard library (plus golang.org/x/net for HTML parsing
+// and public-suffix lookups). It fetches pages starting from a seed URL, stays
+// inside a configured scope and link depth, visits each URL at most once, and
+// hands back the visible text and in-scope links of every HTML page it sees.
+//
+// Concurrency model (see DECISIONS.md): a single coordinator goroutine owns the
+// visited set and the frontier queue. Worker goroutines are pure functions of
+// their input — each fetches and parses one URL and sends the result back — so
+// no mutable state is ever shared between goroutines and the crawler is
+// race-free by construction rather than by locking.
+package crawl
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"sort"
+	"sync"
+	"time"
+)
+
+// maxBodyBytes caps how much of any single response we read into the parser. It
+// stops a hostile or broken endpoint from exhausting our memory and is far
+// larger than any real HTML page.
+const maxBodyBytes = 10 << 20 // 10 MiB
+
+// Config is the full set of knobs for one crawl. cmd/cobweb fills it from CLI
+// flags; New applies sane floors so that even a nearly-empty Config runs.
+type Config struct {
+	StartURL  string
+	Depth     int           // max link hops from the start URL (0 = start page only)
+	MaxPages  int           // max pages to fetch (0 = unlimited)
+	Workers   int           // number of concurrent fetchers
+	Delay     time.Duration // politeness delay between requests, per worker
+	Timeout   time.Duration // per-request timeout
+	UserAgent string        // User-Agent header
+	Scope     ScopeMode
+	Headers   http.Header // extra request headers
+	Proxy     string      // optional outbound HTTP(S) proxy URL
+	Insecure  bool        // skip TLS certificate verification (off by default)
+
+	// Logf, if non-nil, receives one-line progress/diagnostic messages such as
+	// fetch errors. It lets cmd print to stderr while keeping the crawler silent
+	// in tests.
+	Logf func(format string, args ...any)
+}
+
+// Page is one fetched, parsed HTML page.
+type Page struct {
+	URL   string   // the URL we requested
+	Depth int      // link hops from the start URL
+	Text  string   // visible text, with script/style/etc. removed
+	Links []string // absolute, in-scope-agnostic links found on the page
+}
+
+// Result is everything one crawl collected.
+type Result struct {
+	Pages   []Page
+	Stopped bool // true if the crawl was cut short by context cancellation
+}
+
+// URLs returns the sorted, de-duplicated list of page URLs that were crawled.
+// Sorting makes the output deterministic regardless of worker scheduling.
+func (r *Result) URLs() []string {
+	out := make([]string, 0, len(r.Pages))
+	for _, p := range r.Pages {
+		out = append(out, p.URL)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Crawler holds the immutable, concurrency-safe state shared by all workers:
+// the HTTP client, the resolved scope, and the config.
+type Crawler struct {
+	cfg    Config
+	scope  scope
+	start  string // normalized seed URL (empty path -> "/")
+	client *http.Client
+}
+
+// New validates cfg, resolves the crawl scope from the start URL, and builds the
+// shared HTTP client. It returns an error only for conditions that make the
+// crawl impossible to start (bad start URL, bad proxy URL).
+func New(cfg Config) (*Crawler, error) {
+	// Floors: the crawler must behave even if handed a bare Config (e.g. tests).
+	if cfg.Workers < 1 {
+		cfg.Workers = 1
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 10 * time.Second
+	}
+	if cfg.Depth < 0 {
+		cfg.Depth = 0
+	}
+	if cfg.UserAgent == "" {
+		cfg.UserAgent = "cobweb/0.1"
+	}
+
+	sc, err := newScope(cfg.StartURL, cfg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	su, err := url.Parse(cfg.StartURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse start URL: %w", err)
+	}
+	normalizeURL(su)
+	start := su.String()
+
+	tr := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   cfg.Workers,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	if cfg.Proxy != "" {
+		pu, perr := url.Parse(cfg.Proxy)
+		if perr != nil {
+			return nil, fmt.Errorf("invalid proxy URL %q: %w", cfg.Proxy, perr)
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	if cfg.Insecure {
+		// Explicitly opt-in via -insecure, off by default. Users testing hosts
+		// with self-signed certs need this; nobody else should.
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // gated behind -insecure; see DECISIONS.md
+	}
+
+	c := &Crawler{cfg: cfg, scope: sc, start: start}
+	c.client = &http.Client{
+		Timeout:       cfg.Timeout,
+		Transport:     tr,
+		CheckRedirect: c.checkRedirect,
+	}
+	return c, nil
+}
+
+// checkRedirect follows redirects only while they stay in scope. An
+// out-of-scope redirect (say, a login wall on another domain) is not followed:
+// we keep the 3xx response, which fetch then treats as non-HTML, so the crawler
+// can never be bounced off target.
+func (c *Crawler) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	if !c.scope.inScope(req.URL.String()) {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+func (c *Crawler) logf(format string, args ...any) {
+	if c.cfg.Logf != nil {
+		c.cfg.Logf(format, args...)
+	}
+}
+
+// item is one unit of work on the frontier: a URL and its depth from the seed.
+type item struct {
+	url   string
+	depth int
+}
+
+// fetched is a worker's report back to the coordinator.
+type fetched struct {
+	page Page
+	err  error
+}
+
+// Run performs the crawl, returning when the frontier is exhausted, the page
+// budget is reached, or ctx is cancelled (e.g. Ctrl-C). On cancellation it
+// returns the pages gathered so far with Result.Stopped set — it never discards
+// work. The only error it returns is a context error surfaced for the caller's
+// information; partial results still come back.
+func (c *Crawler) Run(ctx context.Context) (*Result, error) {
+	work := make(chan item)
+	results := make(chan fetched)
+
+	// Workers: pure fetch + parse. They own no shared mutable state.
+	var wg sync.WaitGroup
+	for i := 0; i < c.cfg.Workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range work {
+				page, err := c.fetch(ctx, it)
+				results <- fetched{page: page, err: err}
+				if c.cfg.Delay > 0 {
+					select {
+					case <-time.After(c.cfg.Delay):
+					case <-ctx.Done():
+					}
+				}
+			}
+		}()
+	}
+
+	result := &Result{}
+	visited := map[string]bool{}
+	var frontier []item
+
+	// Seed. Mark visited on enqueue so a URL can never be queued twice.
+	visited[c.start] = true
+	frontier = append(frontier, item{url: c.start, depth: 0})
+
+	dispatched := 0
+	inFlight := 0
+	stopped := false
+	doneCh := ctx.Done()
+
+	budgetLeft := func() bool { return c.cfg.MaxPages == 0 || dispatched < c.cfg.MaxPages }
+
+	for {
+		// Cancellation: stop dispatching new work; keep draining what is in
+		// flight so nothing is left half-finished.
+		if ctx.Err() != nil && !stopped {
+			stopped = true
+			result.Stopped = true
+			doneCh = nil
+		}
+		if inFlight == 0 && (stopped || len(frontier) == 0 || !budgetLeft()) {
+			break
+		}
+
+		// Offer the head of the frontier to the workers only if we are allowed
+		// to dispatch; otherwise a nil channel disables that select case.
+		var dispatchCh chan item
+		var next item
+		if !stopped && len(frontier) > 0 && budgetLeft() {
+			next = frontier[0]
+			dispatchCh = work
+		}
+
+		select {
+		case dispatchCh <- next:
+			frontier = frontier[1:]
+			dispatched++
+			inFlight++
+
+		case res := <-results:
+			inFlight--
+			if res.err != nil {
+				c.logf("skip %s: %v", res.page.URL, res.err)
+				continue
+			}
+			result.Pages = append(result.Pages, res.page)
+			nextDepth := res.page.Depth + 1
+			if nextDepth > c.cfg.Depth {
+				continue
+			}
+			for _, link := range res.page.Links {
+				if visited[link] || !c.scope.inScope(link) {
+					continue
+				}
+				// Honour the page budget when enqueuing too, so the frontier
+				// cannot grow without bound on a large site.
+				if c.cfg.MaxPages != 0 && dispatched+len(frontier) >= c.cfg.MaxPages {
+					break
+				}
+				visited[link] = true
+				frontier = append(frontier, item{url: link, depth: nextDepth})
+			}
+
+		case <-doneCh:
+			stopped = true
+			result.Stopped = true
+			doneCh = nil // disable this case; from here we only drain in-flight work
+		}
+	}
+
+	close(work)
+	wg.Wait()
+
+	if result.Stopped {
+		return result, ctx.Err()
+	}
+	return result, nil
+}
+
+// fetch retrieves and parses one URL. Any non-success (transport error, non-200
+// status, non-HTML body, parse error) comes back as err with an
+// otherwise-empty Page; the coordinator logs and skips those.
+func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
+	p := Page{URL: it.url, Depth: it.depth}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, it.url, nil)
+	if err != nil {
+		return p, err
+	}
+	req.Header.Set("User-Agent", c.cfg.UserAgent)
+	for k, vs := range c.cfg.Headers {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return p, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return p, fmt.Errorf("status %s", resp.Status)
+	}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType != "text/html" && mediaType != "application/xhtml+xml" {
+		return p, fmt.Errorf("non-HTML content type %q", mediaType)
+	}
+
+	// Resolve links against the final URL, after any in-scope redirects.
+	base := resp.Request.URL
+	text, links, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return p, fmt.Errorf("parse %s: %w", it.url, err)
+	}
+	p.Text = text
+	p.Links = links
+	return p, nil
+}

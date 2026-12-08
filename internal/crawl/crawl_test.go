@@ -1,0 +1,207 @@
+package crawl
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fixtureSite returns an httptest server modelling a small site, plus a
+// function that snapshots how many times each path was requested. The link
+// graph is:
+//
+//	/            -> /a, /b, (dup /a), #top, external, mailto, /binary
+//	/a           -> /c, /
+//	/b           -> /b (self)
+//	/c           -> /d
+//	/d           -> /e
+//	/binary      -> non-HTML body
+func fixtureSite(t *testing.T) (*httptest.Server, func() map[string]int) {
+	t.Helper()
+
+	var mu sync.Mutex
+	hits := map[string]int{}
+
+	page := func(links ...string) string {
+		var b strings.Builder
+		b.WriteString("<!doctype html><html><head><title>fixture</title></head><body>")
+		for _, l := range links {
+			fmt.Fprintf(&b, `<a href="%s">link</a>`, l)
+		}
+		b.WriteString("some words on the page</body></html>")
+		return b.String()
+	}
+
+	h := func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/":
+			io.WriteString(w, page("/a", "/b", "/a", "#top",
+				"http://external.invalid/evil", "mailto:x@y.com", "/binary"))
+		case "/a":
+			io.WriteString(w, page("/c", "/"))
+		case "/b":
+			io.WriteString(w, page("/b"))
+		case "/c":
+			io.WriteString(w, page("/d"))
+		case "/d":
+			io.WriteString(w, page("/e"))
+		case "/e":
+			io.WriteString(w, page())
+		case "/binary":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			io.WriteString(w, "\x00\x01 not html")
+		default:
+			http.NotFound(w, r)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	snapshot := func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make(map[string]int, len(hits))
+		for k, v := range hits {
+			out[k] = v
+		}
+		return out
+	}
+	return srv, snapshot
+}
+
+func runCrawl(t *testing.T, cfg Config) *Result {
+	t.Helper()
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := c.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return res
+}
+
+func TestCrawlRespectsDepthScopeAndVisitsOnce(t *testing.T) {
+	srv, hits := fixtureSite(t)
+	defer srv.Close()
+
+	res := runCrawl(t, Config{StartURL: srv.URL, Depth: 2, Workers: 4, Scope: ScopeDomain})
+
+	// srv.URL has no trailing slash; the crawler normalizes the seed to "/".
+	want := []string{srv.URL + "/", srv.URL + "/a", srv.URL + "/b", srv.URL + "/c"}
+	sort.Strings(want)
+	if got := res.URLs(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("crawled URLs = %v, want %v", got, want)
+	}
+
+	h := hits()
+	for _, p := range []string{"/", "/a", "/b", "/c"} {
+		if h[p] != 1 {
+			t.Errorf("path %s fetched %d times, want exactly 1", p, h[p])
+		}
+	}
+	// /binary is fetched once then skipped as non-HTML (not in the wordlist set).
+	if h["/binary"] != 1 {
+		t.Errorf("/binary fetched %d times, want 1", h["/binary"])
+	}
+	// /d is one hop past the depth limit; /e is further still. Neither is fetched.
+	if h["/d"] != 0 || h["/e"] != 0 {
+		t.Errorf("depth exceeded: /d=%d /e=%d, want both 0", h["/d"], h["/e"])
+	}
+}
+
+func TestCrawlDeterministic(t *testing.T) {
+	srv, _ := fixtureSite(t)
+	defer srv.Close()
+
+	a := runCrawl(t, Config{StartURL: srv.URL, Depth: 3, Workers: 8, Scope: ScopeDomain})
+	b := runCrawl(t, Config{StartURL: srv.URL, Depth: 3, Workers: 8, Scope: ScopeDomain})
+	if !reflect.DeepEqual(a.URLs(), b.URLs()) {
+		t.Errorf("crawl not deterministic:\n run1 = %v\n run2 = %v", a.URLs(), b.URLs())
+	}
+}
+
+func TestCrawlMaxPages(t *testing.T) {
+	srv, hits := fixtureSite(t)
+	defer srv.Close()
+
+	res := runCrawl(t, Config{StartURL: srv.URL, Depth: 10, Workers: 4, MaxPages: 2, Scope: ScopeDomain})
+	if len(res.Pages) > 2 {
+		t.Errorf("MaxPages=2 but collected %d pages", len(res.Pages))
+	}
+	total := 0
+	for _, n := range hits() {
+		total += n
+	}
+	if total > 2 {
+		t.Errorf("MaxPages=2 but made %d requests", total)
+	}
+}
+
+// TestCrawlCancellationReturnsPartial checks that cancelling the context mid
+// crawl (what Ctrl-C does) returns promptly with Stopped set and the pages
+// already collected, rather than hanging or discarding work.
+func TestCrawlCancellationReturnsPartial(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/" {
+			var b strings.Builder
+			for i := 0; i < 50; i++ {
+				fmt.Fprintf(&b, `<a href="/p%d">x</a>`, i)
+			}
+			io.WriteString(w, "<html><body>"+b.String()+"</body></html>")
+			return
+		}
+		// Child pages block until their request is cancelled, so the crawl is
+		// guaranteed to still be in flight when the test cancels it.
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		io.WriteString(w, "<html><body>late</body></html>")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	c, err := New(Config{StartURL: srv.URL, Depth: 2, Workers: 5, Scope: ScopeDomain})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	done := make(chan *Result, 1)
+	go func() {
+		r, _ := c.Run(ctx)
+		done <- r
+	}()
+
+	select {
+	case res := <-done:
+		if !res.Stopped {
+			t.Error("Result.Stopped = false, want true after cancellation")
+		}
+		if len(res.Pages) >= 51 {
+			t.Errorf("expected a partial result, got %d pages", len(res.Pages))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return within 5s of cancellation")
+	}
+}

@@ -1,0 +1,115 @@
+# Decisions
+
+A running log of non-obvious choices. Format for each entry:
+context → options → choice → why.
+
+## 2026-12-08 — Scaffold and the stage 5.1 crawler
+
+### Working name "cobweb" and the name-clash check
+- Context: the build plan calls `cobweb` a placeholder and asks to check
+  GitHub / pkg.go.dev / Docker Hub for clashes before the first public commit.
+- Findings:
+  - Pentest wordlist space (the tool's actual domain): **clear** — the field is
+    CeWL, CeWLeR, Fuzzler, OSWG, CUPP; nothing named cobweb.
+  - Go ecosystem: **taken** — `github.com/SolarDomo/Cobweb` (a Go spider),
+    `github.com/shynome/cobweb` (active, ships a `cobweb` binary),
+    `github.com/mohister/cobweb`.
+  - Docker Hub: **taken** — a `cobweb` org plus stale images.
+  - Also noted: `github.com/cyclone-github/spider` is an existing *finished* Go
+    wordlist-from-crawl tool, so "the existing Go ones are unfinished" is only
+    partly true today. Does not change this build (clean reimplementation).
+- Choice: keep `cobweb` as the local working name for now; defer the rename.
+  Nothing is being published — everything is built locally first — so the name
+  does not matter yet. The import path `github.com/Yokai0l/cobweb` is under
+  our own namespace and is safe regardless, and renaming before any publish is a
+  mechanical find/replace across a small tree.
+- Why: there is no clash in the tool's real domain; the Go/Docker clashes only
+  bite once we publish, and we are not publishing.
+
+### Standard library over a scraping framework (no Colly)
+- Context: the crawler is the core of the whole tool.
+- Options: build the crawl by hand on `net/http` + `golang.org/x/net/html`, or
+  adopt a framework such as Colly.
+- Choice: **build it by hand.** Colly is deliberately the thing we are NOT using.
+- Why: ownership and defensibility. The point of this tool is that the author
+  can open any file and explain and change it. A framework hides the fetch loop,
+  the scheduling, the scope rules and the concurrency behind magic we could not
+  defend in a review. The standard library is more than enough for a focused,
+  single-purpose crawler.
+
+### Exactly one external module: golang.org/x/net
+- Context: HTML is not a regular language, so parsing it with regexes is wrong.
+  Correct scope also needs the public suffix list (for eTLD+1).
+- Choice: depend only on `golang.org/x/net` — its `html` subpackage for parsing
+  and its `publicsuffix` subpackage for registered-domain scope.
+- Why: `golang.org/x/net/html` is the quasi-standard tolerant HTML parser and is
+  explicitly allowed by the build plan. `publicsuffix` lives in the *same
+  module*, so it adds no new dependency to `go.mod` while giving correct eTLD+1
+  handling for multi-label suffixes like `co.uk` that a naive "last two labels"
+  rule gets wrong. Everything else is standard library.
+
+### Package layout
+- `cmd/cobweb` — main, flag parsing, wiring. `internal/crawl` — the crawler.
+  `internal/extract`, `internal/output`, `internal/mutate` — reserved for later
+  stages (words, emails, writers, mutation). `internal/*` keeps the packages
+  unimportable by other modules, which is correct for a single tool.
+
+### Concurrency model: one coordinator owns the state, workers are pure
+- Options: (a) a shared visited-set map guarded by a mutex, read and written by
+  every worker; (b) a single coordinator goroutine that owns the visited set and
+  the frontier and hands URLs to stateless workers over channels.
+- Choice: **(b), the single-owner coordinator.**
+- Why: with one owner there is no shared mutable state between goroutines at all
+  — workers only fetch, parse and send a result back — so the crawler is
+  race-free *by construction*, not by remembering to lock. It also avoids the
+  classic worker-pool deadlock where workers both produce and consume the same
+  queue and block when it fills. Every scheduling, dedup, depth and budget
+  decision lives in one readable place. `go test -race` guards the claim.
+
+### URL dedup and normalization
+- The visited key is the absolute URL with the fragment removed, so `/p` and
+  `/p#section` are one page. An **empty path is normalized to `/`** so that
+  `http://host` and `http://host/` are the same resource — the HTTP spec treats
+  an absent path as `/`, and the two spellings routinely occur together (a start
+  URL typed without a trailing slash, and an on-page link to `/`); without this
+  the homepage is fetched twice. (This exact bug was caught by the depth/scope
+  integration test during stage 5.1.) Query strings and non-empty trailing
+  slashes are otherwise **kept** (`/a` and `/a/` stay distinct) because
+  collapsing them can merge genuinely different resources. A URL is marked
+  visited when it is *enqueued*, so it can never enter the frontier or be
+  fetched twice.
+
+### Scope semantics (the key safety rail)
+- The plan's wording ("domain = same registered domain" vs "subdomains = also
+  follow child subdomains") is ambiguous: read literally the two modes coincide.
+  Resolved as the reading that makes them actually differ and keeps the default
+  safe:
+  - `domain` (default): stay on the **exact host** of the start URL.
+  - `subdomains`: additionally follow any subdomain of the start URL's
+    **registered domain** (eTLD+1).
+- Scope is **host-based and port-agnostic**: a different port on the same host
+  is in scope (same machine). Off-host links are never followed.
+- Redirects are followed only while they stay in scope; an out-of-scope redirect
+  is not followed (we keep the 3xx and skip the page), so a redirect can never
+  carry the crawler off-target.
+
+### Fetch safety
+- Only responses whose media type is `text/html` (or `application/xhtml+xml`)
+  are parsed; anything else is fetched once, skipped, and its body is not read.
+- Each response body is read through a 10 MiB `io.LimitReader`, so a huge or
+  hostile endpoint cannot exhaust memory.
+- `-insecure` (skip TLS verification) is **off by default** and gated behind the
+  flag; the single `InsecureSkipVerify` is annotated for the linter because it
+  is intentional and user-opted.
+
+### Graceful stop
+- The crawl runs under a `context.Context`. `cmd` binds it to SIGINT via
+  `signal.NotifyContext`, so Ctrl-C cancels in-flight requests, stops dispatch,
+  drains what is already running, and returns the pages collected so far with
+  `Result.Stopped = true`. The tool never throws away work on interrupt.
+
+### Stage 5.1 output is a placeholder
+- Word/email extraction (5.2 / 5.3) and the wordlist writers (5.4) do not exist
+  yet. For now `cmd` prints the sorted set of crawled page URLs to stdout, which
+  is byte-for-byte identical across runs (satisfying "two runs produce identical
+  output"). The real wordlist replaces this at stage 5.4.
