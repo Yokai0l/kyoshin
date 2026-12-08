@@ -113,3 +113,32 @@ context → options → choice → why.
   yet. For now `cmd` prints the sorted set of crawled page URLs to stdout, which
   is byte-for-byte identical across runs (satisfying "two runs produce identical
   output"). The real wordlist replaces this at stage 5.4.
+
+## 2026-12-08 — Stage 5.2: word extraction (internal/extract)
+
+### Tokenization rule
+- A token is a maximal run of Unicode **letters or digits** plus apostrophes,
+  with leading/trailing apostrophes trimmed, so only *internal* apostrophes
+  survive (don't, O'Brien, rock'n'roll). Both the ASCII `'` and the typographic
+  right single quote `’` (U+2019) count, because real pages emit the latter.
+  Length is measured in **runes**, so accented and non-Latin letters count as
+  one character. Tokenizing preserves case; case folding is a separate filter.
+- Why include digits in the token and then drop them with a filter, rather than
+  splitting on digits: the plan lists `-with-numbers` as a filter that "drops
+  tokens containing digits", which only makes sense if a token *can* contain
+  digits. So `win2024` is one token — dropped by default, kept with
+  `-with-numbers`. Splitting on digits instead would leak `win` into the default
+  output, which is not what the flag describes.
+
+### Filters and counting
+- Pipeline order: tokenize → (lowercase, if `-lower`) → drop digit tokens unless
+  `-with-numbers` → length `-min`/`-max` → count. Lowering happens before
+  counting so `-lower` merges `Acme`/`acme` into one entry. Defaults match the
+  plan: `-min` 3, `-max` 0 (no maximum), `-lower` off, `-with-numbers` off.
+- `Counter` accumulates frequencies across every crawled page under one set of
+  options; it is the hand-off point to the output stage (5.4).
+
+### Interim CLI output
+- Stdout now prints the distinct words **alphabetically** (deterministic across
+  runs). Frequency sorting, `-count`, and the `-w`/`-e` file writers are stage
+  5.4; until then alpha order preserves the "two runs are identical" property.

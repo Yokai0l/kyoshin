@@ -1,7 +1,7 @@
-// Package extract turns a crawled page's text into wordlist candidates and
-// pulls out email addresses.
+// Package extract turns a crawled page's visible text into wordlist candidates
+// and (in a later stage) pulls out email addresses.
 //
-// It is reserved here as part of the package layout but is implemented in later
-// build stages — words in stage 5.2, emails in stage 5.3 — so that the crawler
-// (stage 5.1) can be built and reviewed on its own first.
+// Word extraction (stage 5.2) lives in words.go: a tokenizer, length/case/digit
+// filters, and a frequency Counter that accumulates across pages. Email
+// extraction (stage 5.3) will be added in emails.go.
 package extract
