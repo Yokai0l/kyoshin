@@ -83,9 +83,28 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-e` | — | Write collected emails to this file (otherwise previewed on stderr) |
 | `-sort` | `freq` | Wordlist order: `freq` (most frequent first, alphabetical tiebreak) or `alpha` |
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
+| `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
+| `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
 
 Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
+
+## Usernames
+
+With `-u <file>`, cobweb also writes candidate usernames derived from the local
+part of every email it finds (`jane.doe@corp.example` → `jane.doe`; a `+tag`
+alias also yields the base mailbox). Pass real names with `-names` to
+additionally generate the common corporate formats — `first.last`, `flast`,
+`f.last`, `firstl`:
+
+```sh
+cobweb -depth 2 -u users.txt -names "Jane Doe, John Smith" https://lab.example
+# users.txt (sorted): j.doe, j.smith, jane.doe, janed, jdoe, john.smith, johns, jsmith, …
+```
+
+Usernames are opt-in — a default run is unchanged — and, like emails, go to
+their file or an stderr preview, never to stdout, so the piped wordlist stays
+clean.
 
 ## Why by hand — not CeWL, not Colly
 
@@ -127,9 +146,9 @@ Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/ext
 
 ## Status
 
-Early development (`v0.1.0`). The crawler, word extraction, email extraction and
-output are implemented and tested. Usernames (from email local-parts) and an
-optional `-mutate` pass are planned for v1.1.
+Early development. The crawler, word extraction, email extraction, output and
+username derivation (`-u`/`-names`) are implemented and tested. An optional
+`-mutate` pass is the last v1.1 piece, landing next.
 
 ## License
 

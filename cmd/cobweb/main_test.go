@@ -161,3 +161,41 @@ func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 		t.Errorf("email file = %q, want \"ops@acme.test\"", string(em))
 	}
 }
+
+func TestRunWritesUsernames(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>Contact `+
+			`<a href="mailto:jane.doe@acme.test">Jane</a> or admin@acme.test</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	uFile := filepath.Join(dir, "users.txt")
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-u", uFile, "-names", "John Smith", srv.URL},
+		&out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+
+	data, err := os.ReadFile(uFile)
+	if err != nil {
+		t.Fatalf("read usernames file: %v", err)
+	}
+	got := string(data)
+	// From emails: jane.doe (local part) and admin. From -names "John Smith":
+	// john.smith, jsmith, j.smith, johns.
+	for _, want := range []string{"jane.doe", "admin", "john.smith", "jsmith", "j.smith", "johns"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("usernames file missing %q; got:\n%s", want, got)
+		}
+	}
+	// Usernames go to the -u file, never to the stdout wordlist.
+	if strings.Contains(out.String(), "john.smith") {
+		t.Errorf("usernames leaked into stdout wordlist:\n%s", out.String())
+	}
+}

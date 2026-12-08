@@ -242,3 +242,30 @@ context → options → choice → why.
 ### Version string and tag are local
 - `cmd/cobweb` reports `0.1.0`. `v0.1.0` is created as a local annotated git tag
   only; it is not pushed, consistent with the standing local-only constraint.
+
+## 2026-12-09 — Stage 6 (v1.1): usernames (internal/extract + output)
+
+### Two sources, one set
+- Candidate usernames come from (a) the local part of every collected email
+  (the text before the last `@`) and (b) real names the author passes with
+  `-names`, expanded into the four common corporate formats first.last, flast,
+  f.last and firstl. A `UsernameSet` de-duplicates case-insensitively and keeps
+  first-seen order, mirroring `EmailSet`.
+- From a local part we keep the whole thing and, when it has a `+tag` suffix
+  (`jane+news@…`), the base before the `+` as well — the real mailbox is a
+  better username guess than the tagged alias.
+
+### Name parsing
+- First and last are the first and last whitespace-separated tokens; middle
+  names/initials are dropped. Each token is reduced to its letters and
+  lowercased, so `O'Brien` → `obrien` and `Smith-Jones` → `smithjones`.
+  Initials are taken as whole runes, so a multi-byte first letter is never
+  sliced in half. A single-token name contributes just that token.
+
+### Opt-in and output
+- Usernames are produced only when `-u <file>` or `-names` is given, so the
+  default run is byte-for-byte unchanged from v1. They are written to the `-u`
+  file, or previewed on stderr when only `-names` was passed; stdout stays a
+  clean, pipeable wordlist. The writer sorts alphabetically for stable output,
+  like emails, and `WriteEmails`/`WriteUsernames` now share one
+  `writeSortedLines` helper.

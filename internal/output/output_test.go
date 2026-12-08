@@ -84,3 +84,13 @@ func TestWriteEmailsSorted(t *testing.T) {
 		t.Errorf("emails = %q, want %q", got, want)
 	}
 }
+
+func TestWriteUsernamesSorted(t *testing.T) {
+	var b strings.Builder
+	if err := WriteUsernames(&b, []string{"jdoe", "admin", "jane.roe"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.String(), "admin\njane.roe\njdoe\n"; got != want {
+		t.Errorf("usernames = %q, want %q", got, want)
+	}
+}

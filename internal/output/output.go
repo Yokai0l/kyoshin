@@ -87,12 +87,22 @@ func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) err
 
 // WriteEmails writes the addresses to w, one per line, sorted for stable output.
 // The input is assumed already de-duplicated (see extract.EmailSet).
-func WriteEmails(w io.Writer, emails []string) error {
-	sorted := append([]string(nil), emails...)
+func WriteEmails(w io.Writer, emails []string) error { return writeSortedLines(w, emails) }
+
+// WriteUsernames writes candidate usernames to w, one per line, sorted for
+// stable output. The input is assumed already de-duplicated (see
+// extract.UsernameSet).
+func WriteUsernames(w io.Writer, usernames []string) error {
+	return writeSortedLines(w, usernames)
+}
+
+// writeSortedLines writes lines to w, one per line, in ascending sorted order.
+func writeSortedLines(w io.Writer, lines []string) error {
+	sorted := append([]string(nil), lines...)
 	sort.Strings(sorted)
 	bw := bufio.NewWriter(w)
-	for _, e := range sorted {
-		if _, err := fmt.Fprintln(bw, e); err != nil {
+	for _, s := range sorted {
+		if _, err := fmt.Fprintln(bw, s); err != nil {
 			return err
 		}
 	}

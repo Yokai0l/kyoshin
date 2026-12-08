@@ -87,6 +87,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		eFile   = fs.String("e", "", "write collected emails to this file")
 		sortStr = fs.String("sort", "freq", "wordlist order: freq | alpha")
 		count   = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
+
+		uFile = fs.String("u", "", "write candidate usernames (from email local-parts and -names) to this file")
+		names = fs.String("names", "", "comma-separated real names to expand into usernames (first.last, flast, f.last, firstl)")
 	)
 	hdr := &headerFlag{}
 	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
@@ -215,11 +218,52 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// Candidate usernames (opt-in): from the local part of collected emails,
+	// plus any real names passed with -names expanded into common formats.
+	// Written to the -u file, or previewed on stderr when only -names was given;
+	// stdout stays a clean, pipeable wordlist either way.
+	var usernameCount int
+	if *uFile != "" || *names != "" {
+		us := extract.NewUsernameSet()
+		for _, e := range found {
+			us.AddEmail(e)
+		}
+		for _, nm := range strings.Split(*names, ",") {
+			us.AddName(nm)
+		}
+		list := us.Usernames()
+		usernameCount = len(list)
+		switch {
+		case *uFile != "":
+			f, ferr := os.Create(*uFile)
+			if ferr != nil {
+				fmt.Fprintf(stderr, "error: creating -u file: %v\n", ferr)
+				return 1
+			}
+			defer func() { _ = f.Close() }()
+			if uerr := output.WriteUsernames(f, list); uerr != nil {
+				fmt.Fprintf(stderr, "error: writing usernames: %v\n", uerr)
+				return 1
+			}
+		case len(list) > 0:
+			preview := append([]string(nil), list...)
+			sort.Strings(preview)
+			fmt.Fprintf(stderr, "usernames (%d):\n", len(list))
+			for _, u := range preview {
+				fmt.Fprintf(stderr, "  %s\n", u)
+			}
+		}
+	}
+
 	status := "done"
 	if result.Stopped {
 		status = "interrupted"
 	}
-	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words, %d emails in %s\n",
-		status, len(result.Pages), counter.Total(), len(found), elapsed)
+	extra := ""
+	if *uFile != "" || *names != "" {
+		extra = fmt.Sprintf(", %d usernames", usernameCount)
+	}
+	fmt.Fprintf(stderr, "%s: crawled %d pages, %d unique words, %d emails%s in %s\n",
+		status, len(result.Pages), counter.Total(), len(found), extra, elapsed)
 	return 0
 }
