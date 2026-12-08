@@ -142,3 +142,32 @@ context → options → choice → why.
 - Stdout now prints the distinct words **alphabetically** (deterministic across
   runs). Frequency sorting, `-count`, and the `-w`/`-e` file writers are stage
   5.4; until then alpha order preserves the "two runs are identical" property.
+
+## 2026-12-08 — Stage 5.3: email extraction (internal/extract)
+
+### Two sources: mailto links and a text regex
+- Emails come from (a) `mailto:` hrefs and (b) a regex over each page's visible
+  text, as the plan specifies. mailto targets usually do not appear in the
+  visible text (the link text is "Contact us"), so both sources are needed.
+- The crawler now surfaces raw `mailto:` hrefs on `Page.Mailtos`; parse.go just
+  classifies the scheme, which it already does for http links. Email *semantics*
+  stay in `internal/extract`, so `internal/crawl` keeps no dependency on the
+  extract package and `cmd` wires the two together. `EmailsFromMailto` handles
+  `?subject=` queries, comma-separated recipients, and percent-encoded addresses.
+
+### Regex is pragmatic, not RFC 5322
+- `[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`. This favours few false
+  positives on real page text over catching every legal-but-exotic address
+  (quoted local parts, IP-literal domains, single-letter TLDs). Known
+  limitation: RE2 has no look-around, so an address immediately followed by
+  letters with no separator (`a@b.comFoo`) over-matches into the trailing text;
+  real pages separate addresses with whitespace or punctuation, so this is
+  accepted for v1.
+- Addresses are lowercased, which makes `EmailSet` de-duplication
+  case-insensitive. Local parts are technically case-sensitive per RFC, but
+  treating them case-insensitively is the right call for recon output.
+
+### Interim CLI output
+- Emails are **previewed on stderr** (sorted) and counted in the summary line;
+  stdout stays the wordlist so it still pipes cleanly. The real `-e <file>`
+  writer lands in stage 5.4.
