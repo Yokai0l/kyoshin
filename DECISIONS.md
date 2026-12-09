@@ -388,3 +388,12 @@ context → options → choice → why.
   §2.2.2).
 - **Redirect bypass (minor).** An allowed URL that redirected to a disallowed
   same-host path was fetched and harvested; now re-checked, per the bullet above.
+
+### v0.3.0 is tagged locally
+- Optional robots.txt support ships as `v0.3.0` — a minor bump over `v0.2.0`,
+  adding the `-robots` feature without breaking the existing CLI. Like the
+  earlier tags it is a local annotated tag only, not pushed. Built in three
+  focused commits (robots package; crawler gating; CLI + docs), then the four
+  confirmed review findings fixed in one remediation commit, with the full local
+  gate green: gofmt, vet, `go test -race`, golangci-lint (0 issues), govulncheck
+  (clean), and a four-target cross-compile.
