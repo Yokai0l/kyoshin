@@ -356,3 +356,35 @@ context → options → choice → why.
   robots.txt" should mean respect it; a disallowed seed is logged as a skip
   rather than quietly exempted. A disallowed URL surfaces as the internal
   errRobotsDisallowed and is logged and skipped like any unfetchable URL.
+- Redirects are checked too. The HTTP client follows in-scope redirects without
+  re-consulting robots, so after each fetch the *final* URL is re-checked and a
+  response that landed on a disallowed path is skipped rather than harvested.
+  The redirect request itself is still issued; re-checking the final URL (rather
+  than vetoing inside the redirect callback) keeps the robots fetch out of the
+  CheckRedirect path, which would otherwise risk a re-entrant, deadlock-prone
+  robots.txt fetch. (Found by the v0.3.0 review.)
+
+### What the v0.3.0 review fixed
+- The feature went through the same adversarial review as v1.1 (four dimensions,
+  each finding put through a refute-pass): five findings, four confirmed and
+  fixed. The fifth — "a cross-host robots.txt redirect applies one host's rules
+  to another" — was refuted as actually RFC 9309-conformant redirect handling
+  (§2.3.1.2) and left as is.
+- **Leading UTF-8 BOM (important).** A BOM-prefixed robots.txt made the first
+  `User-agent` line fall through to the default case, so the whole file was
+  discarded and every path allowed — a fail-open on a valid 200 body. ParseRules
+  now strips a leading BOM (RFC 9309 §2.3). Many files carry one (Notepad, some
+  CMS exports).
+- **Over-long line / lone-CR (minor).** `bufio.Scanner`'s 256 KiB line cap
+  silently dropped every rule after an over-long line, and its `\n`-only
+  splitting mis-read lone-CR (classic-Mac) files as one line. ParseRules now
+  normalizes CR / CRLF / LF and reads the whole (already 512 KiB-capped) body, so
+  no rule is silently lost. RFC 9309 lists CR as a valid record separator.
+- **Non-ASCII rules inert (important).** pathForMatch percent-encodes the request
+  path (via url.EscapedPath) but compilePattern matched the raw UTF-8 rule bytes,
+  so a rule like `Disallow: /会員/` never matched — always a mis-allow, the wrong
+  direction for -robots, on any non-English site. compilePattern now
+  percent-encodes the pattern's non-ASCII bytes to the same form (RFC 9309
+  §2.2.2).
+- **Redirect bypass (minor).** An allowed URL that redirected to a disallowed
+  same-host path was fetched and harvested; now re-checked, per the bullet above.

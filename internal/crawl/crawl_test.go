@@ -265,3 +265,34 @@ func TestCrawlRespectsRobotsWhenEnabled(t *testing.T) {
 		t.Error("robots on: expected robots.txt to be fetched")
 	}
 }
+
+// TestCrawlRobotsGatesRedirectTarget checks that an allowed URL which redirects
+// to a Disallowed same-host path is not harvested: the client follows the
+// in-scope redirect, but the post-redirect robots check skips the response.
+func TestCrawlRobotsGatesRedirectTarget(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			io.WriteString(w, "User-agent: *\nDisallow: /private\n")
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><body><a href="/go">g</a></body></html>`)
+		case "/go":
+			http.Redirect(w, r, "/private", http.StatusFound)
+		case "/private":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><body>secretword</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	res := runCrawl(t, Config{StartURL: srv.URL, Depth: 2, Workers: 4, Scope: ScopeDomain, RespectRobots: true})
+	for _, p := range res.Pages {
+		if strings.Contains(p.Text, "secretword") {
+			t.Errorf("robots on: harvested a disallowed redirect target (page %q)", p.URL)
+		}
+	}
+}

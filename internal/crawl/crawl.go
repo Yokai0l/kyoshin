@@ -340,6 +340,14 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// Re-check robots.txt against the final URL. The client follows in-scope
+	// redirects without re-consulting robots, so an allowed URL could otherwise
+	// land on a disallowed path; we skip such a response rather than harvest it.
+	// With no redirect this is a cached no-op — the URL was already allowed above.
+	if c.robots != nil && !c.robots.Allowed(ctx, resp.Request.URL) {
+		return p, errRobotsDisallowed
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return p, fmt.Errorf("status %s", resp.Status)
 	}

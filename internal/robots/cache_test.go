@@ -70,6 +70,20 @@ func TestCacheFetchesRobotsAtHostRootWithPort(t *testing.T) {
 	}
 }
 
+func TestCacheNonASCIIDisallow(t *testing.T) {
+	c := NewCache("bot", func(_ context.Context, _ string) ([]byte, int, error) {
+		return []byte("User-agent: *\nDisallow: /会員/\n"), 200, nil
+	}, nil)
+	// A real URL with a non-ASCII path: pathForMatch percent-encodes it via
+	// EscapedPath, and the (also non-ASCII) rule must still match end-to-end.
+	if c.Allowed(context.Background(), mustURL(t, "http://shop.test/会員/login")) {
+		t.Error("a non-ASCII Disallow should block the matching URL end-to-end")
+	}
+	if !c.Allowed(context.Background(), mustURL(t, "http://shop.test/public")) {
+		t.Error("/public should be allowed")
+	}
+}
+
 // TestCacheFetchesEachHostOnce drives many goroutines at two hosts at once and
 // checks that each host's robots.txt is fetched exactly one time. Run with
 // -race, it also exercises the per-host ready-channel synchronization.

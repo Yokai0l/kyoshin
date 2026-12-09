@@ -1,6 +1,9 @@
 package robots
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAllowStarGroup(t *testing.T) {
 	const body = `# a small robots.txt
@@ -120,6 +123,51 @@ func TestNilAndEmptyRulesAllowAll(t *testing.T) {
 	empty := ParseRules(nil, "bot")
 	if !empty.Allowed("/anything") {
 		t.Error("an empty robots.txt must allow everything")
+	}
+}
+
+func TestLeadingBOMIsIgnored(t *testing.T) {
+	// A UTF-8 BOM (common from Notepad / some CMS exports) must not void the
+	// file. RFC 9309 §2.3 requires crawlers to ignore a leading BOM.
+	r := ParseRules(append([]byte{0xEF, 0xBB, 0xBF}, "User-agent: *\nDisallow: /admin\n"...), "cobweb/0.3.0")
+	if r.Allowed("/admin") {
+		t.Error("a BOM-prefixed robots.txt should still disallow /admin")
+	}
+	if !r.Allowed("/") {
+		t.Error("/ should remain allowed")
+	}
+}
+
+func TestCRAndCRLFLineEndings(t *testing.T) {
+	// RFC 9309 counts CR, LF and CRLF as record separators. A lone-CR file must
+	// not collapse into one unparsed line.
+	r := ParseRules([]byte("User-agent: *\r\nDisallow: /a\rDisallow: /b\r"), "bot")
+	if r.Allowed("/a") || r.Allowed("/b") {
+		t.Errorf("CR/CRLF-separated Disallow rules should both apply; /a=%v /b=%v",
+			r.Allowed("/a"), r.Allowed("/b"))
+	}
+}
+
+func TestLongLineDoesNotDropLaterRules(t *testing.T) {
+	// A very long line (here a 300 KiB comment) must not silently truncate the
+	// parse and drop the Disallow that follows it.
+	body := "User-agent: *\nDisallow: /a\n#" + strings.Repeat("x", 300<<10) + "\nDisallow: /b\n"
+	r := ParseRules([]byte(body), "bot")
+	if r.Allowed("/a") || r.Allowed("/b") {
+		t.Errorf("rules on both sides of a long line should survive; /a=%v /b=%v",
+			r.Allowed("/a"), r.Allowed("/b"))
+	}
+}
+
+func TestNonASCIIRuleMatchesEncodedPath(t *testing.T) {
+	// "Disallow: /会員/" written in literal UTF-8 must block the percent-encoded
+	// request path that url.EscapedPath produces (/%E4%BC%9A%E5%93%A1/...).
+	r := ParseRules([]byte("User-agent: *\nDisallow: /会員/\n"), "bot")
+	if r.Allowed("/%E4%BC%9A%E5%93%A1/login") {
+		t.Error("a non-ASCII Disallow should block the encoded request path")
+	}
+	if !r.Allowed("/public") {
+		t.Error("an unrelated ASCII path should stay allowed")
 	}
 }
 
