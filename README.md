@@ -75,6 +75,7 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
 | `-insecure` | `false` | Skip TLS certificate verification (dangerous) |
+| `-robots` | `false` | Respect each host's `robots.txt` (off by default; it is advisory, not an access control) |
 | `-min` | `3` | Minimum word length (runes); shorter words are dropped |
 | `-max` | `0` | Maximum word length (`0` = no maximum) |
 | `-lower` | `false` | Lowercase all words |
@@ -107,6 +108,28 @@ cobweb -depth 2 -u users.txt -names "Jane Doe, John Smith" https://lab.example
 Usernames are opt-in — a default run is unchanged — and, like emails, go to
 their file or an stderr preview, never to stdout, so the piped wordlist stays
 clean.
+
+## Respecting robots.txt (`-robots`)
+
+By default `cobweb` **ignores** `robots.txt`. That is deliberate: `robots.txt`
+is an advisory convention for public search-engine crawlers, *not* an access
+control, and authorized security testing routinely needs the very paths a site
+asks crawlers to skip. Your authorization comes from the engagement, not from a
+text file on the target.
+
+Pass `-robots` to opt in. The crawler then fetches each host's `robots.txt`,
+selects the matching `User-agent` group, and obeys its `Allow`/`Disallow` rules
+— including `*` wildcards and the `$` end-anchor — skipping any disallowed URL
+(the start URL included):
+
+```sh
+cobweb -depth 2 -robots https://lab.example
+```
+
+It **fails open**: a missing (`404`), unreachable, or `5xx` `robots.txt` lets
+the crawl proceed rather than silently halting on a target you are cleared to
+test. `Crawl-delay` is not honoured — use `-delay` for pacing. See
+[`DECISIONS.md`](DECISIONS.md) for the finer points.
 
 ## Why by hand — not CeWL, not Colly
 
@@ -155,14 +178,16 @@ go vet ./...
 
 Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/extract`
 (word and email extraction), `internal/output` (wordlist/email writers),
-`internal/mutate` (reserved for v1.1). Non-obvious decisions are logged in
-[`DECISIONS.md`](DECISIONS.md); security reporting is in [`SECURITY.md`](SECURITY.md).
+`internal/mutate` (wordlist mutation), `internal/robots` (robots.txt parsing and
+matching). Non-obvious decisions are logged in [`DECISIONS.md`](DECISIONS.md);
+security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.2.0`. v1 (crawl, word/email extraction, output) plus the
+Early development, `v0.3.0`. v1 (crawl, word/email extraction, output), the
 v1.1 additions — username derivation (`-u`/`-names`) and optional mutation
-(`-mutate`) — are implemented and tested.
+(`-mutate`) — and optional `robots.txt` support (`-robots`) are implemented and
+tested.
 
 ## License
 

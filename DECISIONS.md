@@ -315,3 +315,44 @@ context → options → choice → why.
   findings from the v1.1 adversarial review were fixed: the `ParseYears`
   overflow above, and a duplicated emails/usernames stderr preview (now a shared
   `previewList` helper, mirroring `writeSortedLines`).
+
+## 2026-12-09 — robots.txt support (internal/robots, v0.3.0)
+
+### Opt-in, off by default
+- `-robots` makes the crawler fetch and honour each host's robots.txt; without
+  it, robots.txt is ignored. robots.txt is an advisory convention for public
+  crawlers, not an access control, and authorized testing routinely needs the
+  paths a site asks crawlers to skip. The authorization comes from the
+  engagement, not a file on the target — so the right default for this tool is
+  to ignore it, and politeness is a conscious opt-in.
+
+### What the parser implements (and why RE2)
+- A focused RFC 9309 matcher: User-agent group selection by longest-prefix match
+  with a `*` fallback (only the single most specific group applies),
+  Allow/Disallow, the `*` wildcard and `$` end-anchor, and "most specific match
+  wins" with an equal-length Allow beating Disallow.
+- Patterns compile to Go's `regexp` (RE2), not a hand-rolled or PCRE-style
+  matcher. The pattern is attacker-influenced — it comes from the target's
+  robots.txt — and RE2 guarantees linear-time matching, so a crafted file cannot
+  trigger catastrophic backtracking. `regexp.QuoteMeta` escapes the literal
+  parts; only a leading `^`, `*`→`.*`, and an optional trailing `$` are added.
+- An empty `Disallow:` imposes no restriction (skipped, not treated as a
+  zero-length match-all). Crawl-delay, Sitemap and Host are not honoured; use
+  `-delay` for pacing.
+
+### Fetch handling fails open
+- robots.txt is fetched once per host (keyed by scheme+host+port) through the
+  crawl's own HTTP client, so it shares the User-Agent, timeout, proxy and TLS
+  settings, and is read with a 512 KiB cap (RFC 9309's 500 KiB minimum). A
+  per-host ready-channel collapses concurrent workers to a single fetch.
+- 2xx → parse and apply. 4xx → no robots.txt, crawl freely. 5xx or a transport
+  error → **fail open** (crawl all) with a stderr warning. RFC 9309 says to
+  treat a persistent 5xx as "disallow all"; cobweb deliberately does the
+  opposite, because against an authorized target silently crawling nothing is
+  the worse surprise, and the warning keeps the deviation visible.
+
+### The gate is uniform, seed included
+- With `-robots` set, every URL is checked, the start URL included. "Respect
+  robots.txt" should mean respect it; a disallowed seed is logged as a skip
+  rather than quietly exempted. A disallowed URL surfaces as the internal
+  errRobotsDisallowed and is logged and skipped like any unfetchable URL.

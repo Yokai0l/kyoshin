@@ -26,7 +26,7 @@ import (
 	"github.com/Yokai0l/cobweb/internal/output"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -78,6 +78,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
+		robotsOn = fs.Bool("robots", false, "respect each host's robots.txt (off by default; robots.txt is advisory, not an access control)")
 
 		minLen      = fs.Int("min", 3, "minimum word length (shorter words are dropped)")
 		maxLen      = fs.Int("max", 0, "maximum word length (0 = no maximum)")
@@ -154,17 +155,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	cfg := crawl.Config{
-		StartURL:  startURL,
-		Depth:     *depth,
-		MaxPages:  *pages,
-		Workers:   *workers,
-		Delay:     *delay,
-		Timeout:   *timeout,
-		UserAgent: *ua,
-		Scope:     mode,
-		Headers:   hdr.h,
-		Proxy:     *proxy,
-		Insecure:  *insecure,
+		StartURL:      startURL,
+		Depth:         *depth,
+		MaxPages:      *pages,
+		Workers:       *workers,
+		Delay:         *delay,
+		Timeout:       *timeout,
+		UserAgent:     *ua,
+		Scope:         mode,
+		Headers:       hdr.h,
+		Proxy:         *proxy,
+		Insecure:      *insecure,
+		RespectRobots: *robotsOn,
 		Logf: func(format string, a ...any) {
 			fmt.Fprintf(stderr, format+"\n", a...)
 		},
@@ -179,7 +181,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *insecure {
 		fmt.Fprint(stderr, "warning: TLS certificate verification disabled (-insecure)\n")
 	}
-	fmt.Fprintf(stderr, "crawling %s (scope=%s depth=%d workers=%d)\n", startURL, mode, *depth, *workers)
+	robotsNote := ""
+	if *robotsOn {
+		robotsNote = " robots=on"
+	}
+	fmt.Fprintf(stderr, "crawling %s (scope=%s depth=%d workers=%d%s)\n", startURL, mode, *depth, *workers, robotsNote)
 
 	started := time.Now()
 	result, err := c.Run(ctx)

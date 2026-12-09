@@ -261,3 +261,40 @@ func TestRunPreviewsUsernamesOnStderr(t *testing.T) {
 		t.Errorf("usernames leaked into stdout:\n%s", out.String())
 	}
 }
+
+func TestRunRespectsRobotsFlag(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			io.WriteString(w, "User-agent: *\nDisallow: /private/\n")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/":
+			io.WriteString(w, `<html><body>homeword <a href="/private/x">x</a></body></html>`)
+		case "/private/x":
+			io.WriteString(w, `<html><body>secretword</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "1", "-robots", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	// The disallowed page's unique word must never reach the wordlist.
+	if strings.Contains(out.String(), "secretword") {
+		t.Errorf("-robots: a word from a Disallowed page leaked into the wordlist:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "homeword") {
+		t.Errorf("-robots: the homepage word should be present:\n%s", out.String())
+	}
+	// The crawl banner notes that robots is active.
+	if !strings.Contains(errb.String(), "robots=on") {
+		t.Errorf("-robots: expected the banner to note robots=on; got:\n%s", errb.String())
+	}
+}
