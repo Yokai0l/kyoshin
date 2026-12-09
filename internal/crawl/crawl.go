@@ -14,6 +14,7 @@ package crawl
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -22,12 +23,18 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/Yokai0l/cobweb/internal/robots"
 )
 
 // maxBodyBytes caps how much of any single response we read into the parser. It
 // stops a hostile or broken endpoint from exhausting our memory and is far
 // larger than any real HTML page.
 const maxBodyBytes = 10 << 20 // 10 MiB
+
+// maxRobotsBytes caps how much of a robots.txt we read. RFC 9309 requires
+// crawlers to parse at least 500 KiB, which this comfortably covers.
+const maxRobotsBytes = 512 << 10
 
 // Config is the full set of knobs for one crawl. cmd/cobweb fills it from CLI
 // flags; New applies sane floors so that even a nearly-empty Config runs.
@@ -43,6 +50,12 @@ type Config struct {
 	Headers   http.Header // extra request headers
 	Proxy     string      // optional outbound HTTP(S) proxy URL
 	Insecure  bool        // skip TLS certificate verification (off by default)
+
+	// RespectRobots, when set, makes the crawler honour each host's robots.txt
+	// before fetching a URL. It is off by default: robots.txt is advisory, not
+	// an access control, and authorized testing often needs the disallowed
+	// paths. See internal/robots.
+	RespectRobots bool
 
 	// Logf, if non-nil, receives one-line progress/diagnostic messages such as
 	// fetch errors. It lets cmd print to stderr while keeping the crawler silent
@@ -83,6 +96,7 @@ type Crawler struct {
 	scope  scope
 	start  string // normalized seed URL (empty path -> "/")
 	client *http.Client
+	robots *robots.Cache // non-nil only when cfg.RespectRobots is set
 }
 
 // New validates cfg, resolves the crawl scope from the start URL, and builds the
@@ -141,6 +155,9 @@ func New(cfg Config) (*Crawler, error) {
 		Timeout:       cfg.Timeout,
 		Transport:     tr,
 		CheckRedirect: c.checkRedirect,
+	}
+	if cfg.RespectRobots {
+		c.robots = robots.NewCache(cfg.UserAgent, c.robotsFetcher, c.logf)
 	}
 	return c, nil
 }
@@ -293,6 +310,19 @@ func (c *Crawler) Run(ctx context.Context) (*Result, error) {
 func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 	p := Page{URL: it.url, Depth: it.depth}
 
+	// With -robots enabled, consult the host's robots.txt before fetching. A
+	// disallowed URL comes back as errRobotsDisallowed, which the coordinator
+	// logs and skips like any other unfetchable URL.
+	if c.robots != nil {
+		u, uerr := url.Parse(it.url)
+		if uerr != nil {
+			return p, uerr
+		}
+		if !c.robots.Allowed(ctx, u) {
+			return p, errRobotsDisallowed
+		}
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, it.url, nil)
 	if err != nil {
 		return p, err
@@ -328,4 +358,34 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 	p.Links = links
 	p.Mailtos = mailtos
 	return p, nil
+}
+
+// errRobotsDisallowed marks a URL skipped because the host's robots.txt
+// disallows it (only possible when cfg.RespectRobots is set).
+var errRobotsDisallowed = errors.New("disallowed by robots.txt")
+
+// robotsFetcher fetches a robots.txt with the crawl's own HTTP client, so the
+// request carries the same User-Agent, timeout, proxy and TLS settings as every
+// page fetch. It backs the robots.Cache built in New.
+func (c *Crawler) robotsFetcher(ctx context.Context, robotsURL string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("User-Agent", c.cfg.UserAgent)
+	for k, vs := range c.cfg.Headers {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRobotsBytes))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return body, resp.StatusCode, nil
 }

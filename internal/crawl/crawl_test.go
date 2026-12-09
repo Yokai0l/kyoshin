@@ -205,3 +205,63 @@ func TestCrawlCancellationReturnsPartial(t *testing.T) {
 		t.Fatal("Run did not return within 5s of cancellation")
 	}
 }
+
+// TestCrawlRespectsRobotsWhenEnabled checks that RespectRobots gates fetches on
+// the host's robots.txt: a Disallowed path is never requested with it on, and
+// is crawled normally with it off (the default).
+func TestCrawlRespectsRobotsWhenEnabled(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	h := func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		if r.URL.Path == "/robots.txt" {
+			io.WriteString(w, "User-agent: *\nDisallow: /private/\n")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/" {
+			io.WriteString(w, `<html><body>`+
+				`<a href="/public">pub</a><a href="/private/x">priv</a>`+
+				`</body></html>`)
+			return
+		}
+		io.WriteString(w, `<html><body>page</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	has := func(urls []string, suffix string) bool {
+		for _, u := range urls {
+			if strings.HasSuffix(u, suffix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// robots on: /private/x is gated out, /public is still crawled.
+	on := runCrawl(t, Config{StartURL: srv.URL, Depth: 2, Workers: 4, Scope: ScopeDomain, RespectRobots: true})
+	for _, u := range on.URLs() {
+		if strings.Contains(u, "/private/") {
+			t.Errorf("robots on: crawled a disallowed URL %q", u)
+		}
+	}
+	if !has(on.URLs(), "/public") {
+		t.Errorf("robots on: /public should still be crawled; got %v", on.URLs())
+	}
+
+	// robots off (the default): /private/x is crawled like any other link.
+	off := runCrawl(t, Config{StartURL: srv.URL, Depth: 2, Workers: 4, Scope: ScopeDomain})
+	if !has(off.URLs(), "/private/x") {
+		t.Errorf("robots off: /private/x should be crawled; got %v", off.URLs())
+	}
+
+	// robots.txt was consulted, but is never itself counted as a crawled page.
+	mu.Lock()
+	defer mu.Unlock()
+	if hits["/robots.txt"] == 0 {
+		t.Error("robots on: expected robots.txt to be fetched")
+	}
+}
