@@ -397,3 +397,75 @@ context → options → choice → why.
   confirmed review findings fixed in one remediation commit, with the full local
   gate green: gofmt, vet, `go test -race`, golangci-lint (0 issues), govulncheck
   (clean), and a four-target cross-compile.
+
+## 2026-12-10 — smart selection: distinctiveness ranking (internal/score, v0.4.0)
+
+### Context: a frequency dump is mostly noise
+- The v1 pipeline harvested every unique word and ordered by frequency — the
+  same model as CeWL. The problem is not that the output contains non-passwords
+  (a cracker tries millions of candidates cheaply) but that ~90% of it is
+  generic boilerplate (`home`, `contact`, `privacy`, `copyright`) that is
+  already in every off-the-shelf list, which *buries* the handful of
+  org-specific terms that are the entire reason to crawl a target. Mutating that
+  pile only multiplies the redundancy. `-sort signal` exists to surface the
+  distinctive vocabulary instead of dumping everything.
+
+### Distinctiveness = in-corpus TF-IDF (no external corpus)
+- Options considered: (a) score against a shipped general-English frequency
+  corpus; (b) score using only the crawl itself; (c) no scoring, just stopword
+  removal.
+- Chose (b): TF-IDF computed across the crawled pages. A word on every page
+  (nav, footer, legal) gets a low IDF and sinks; a word concentrated on a few
+  pages rises. Why: it needs no corpus to ship or download, so cobweb stays a
+  single self-contained binary — the project's whole thesis. The trade-off,
+  documented in the package doc, is that "distinctive" means *relative to this
+  site*, not to general English; `-exclude` with a baseline list covers the
+  general-English case when wanted.
+- IDF is smoothed (`log((N+1)/(df+1)) + 1`) and TF is sublinear
+  (`1 + log(tf)`): the smoothing keeps every score positive and makes a
+  single-page crawl degrade gracefully to a frequency ranking (uniform IDF)
+  rather than producing all-zero scores; the sublinear TF stops sheer repetition
+  from dominating distinctiveness.
+
+### Stopwords are embedded and deliberately conservative
+- A built-in list (`go:embed stopwords.txt`) drops English function words, web
+  chrome, and file-extension/asset tokens outright. It is intentionally small:
+  words that could plausibly be a password seed — `admin`, `password`, `user`,
+  `account`, `secret`, `login`, `root` — are **not** listed, so signal mode
+  never removes them. Aggressive deduplication against a real cracking list is
+  the job of `-exclude`, not the stopword set.
+- File extensions (`html`, `php`, `png`, …) were added after a live run surfaced
+  `html` in the ranked output: URL slugs like `/products/x.html` contribute an
+  extension token that then earns a structural boost. They are generic cruft and
+  safe to drop.
+
+### Structural signal and the boost
+- Tokens from high-signal places — `<title>`, the author/description/keywords and
+  OpenGraph `<meta>` tags, `<h1>`–`<h3>`, image `alt`, and the URL path slug —
+  are collected into `Page.Signal` (additive: body text is unchanged) and their
+  score is multiplied by 2. Rationale: that is where org-specific vocabulary
+  concentrates, and `<meta>` content in particular is vocabulary a body-text
+  dump never sees at all, so signal mode can harvest terms (product names,
+  codenames) that `freq` structurally misses.
+
+### -exclude and -top are general filters
+- `-exclude <file>` subtracts a baseline (e.g. rockyou), matched
+  case-insensitively and streamed via `bufio.Scanner` so a large list costs
+  roughly its own size, not double, in memory. `-top N` caps the output after
+  ordering and exclusion. Both apply to any `-sort` mode (via
+  `output.WordlistOptions.Exclude`/`Limit`), not just signal, so they compose.
+
+### Curate first, mutate last
+- In signal mode `-mutate` runs *after* curation (exclusion, then `-top`),
+  expanding only the survivors — each base immediately followed by its variants,
+  preserving the rank order — so mutation never inflates boilerplate. `freq` and
+  `alpha` keep the original "expand the whole map" behaviour for backward
+  compatibility. The README still steers heavy mutation toward hashcat/John
+  rules applied to the curated base.
+
+### Opt-in; the default CLI is unchanged
+- `-sort signal` is opt-in and the default `-sort freq` output is byte-for-byte
+  what it was, so no existing invocation changes behaviour. This keeps the v1
+  contract while making the smart path the *recommended* one in the docs. Built
+  in focused commits (score package; CLI/output wiring; structural extraction),
+  each compiling with ≥1 test and the full local gate green.

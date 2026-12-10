@@ -10,6 +10,14 @@ like *rockyou* miss. From the same crawl it also collects the email addresses it
 finds. The wordlist is meant to be piped straight into a password cracker such
 as **hashcat** or **John the Ripper**.
 
+The point of difference is **`-sort signal`**: instead of dumping every unique
+word (where the handful of useful terms drown in generic boilerplate), it
+*ranks* words by how distinctive they are to the site, drops common/stopwords,
+pulls from high-signal places (title, meta, headings, URL slugs), and can
+subtract a baseline list so the output is the net-new vocabulary a generic list
+would miss. See [Smart selection](#smart-selection-distinctiveness-ranking). (A
+plain frequency dump — what CeWL does — is still there as `-sort freq`.)
+
 It is a single static Go binary — no runtime to install — built by hand on the
 standard library (plus `golang.org/x/net` for correct HTML parsing and
 public-suffix scoping). No scraping framework; see
@@ -45,7 +53,11 @@ linux/amd64, linux/arm64, darwin/arm64 and windows/amd64.
 Against a lab target you control:
 
 ```sh
-# Frequency-sorted wordlist to stdout, saved with tee
+# Recommended: distinctiveness-ranked, top 500 site-specific terms,
+# with words already in rockyou subtracted — the net-new vocabulary
+cobweb -depth 2 -lower -sort signal -exclude rockyou.txt -top 500 https://lab.example | tee site.txt
+
+# Classic frequency dump (what CeWL does) to stdout, saved with tee
 cobweb -depth 2 -delay 200ms https://lab.example | tee site.txt
 
 # Lowercase, keep words with digits; write wordlist and emails to files
@@ -54,8 +66,8 @@ cobweb -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.examp
 # See which words dominate the site (counts, not for piping)
 cobweb -depth 2 -count https://lab.example | head -30
 
-# Pipe straight into hashcat
-cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
+# Pipe straight into hashcat (rank first, let hashcat rules do the mutation)
+cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 ```
 
 `cobweb` prints the wordlist to **stdout** and a short progress/summary line to
@@ -70,7 +82,7 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-workers` | `10` | Number of concurrent fetchers |
 | `-delay` | `0` | Politeness delay between requests, per worker (e.g. `200ms`) |
 | `-timeout` | `10s` | Per-request timeout |
-| `-ua` | `cobweb/0.1` | User-Agent header |
+| `-ua` | `cobweb/0.4` | User-Agent header |
 | `-scope` | `domain` | `domain` (exact host) or `subdomains` (the registered domain and its subdomains) |
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
@@ -82,7 +94,9 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-with-numbers` | `false` | Keep words containing digits |
 | `-w` | — | Write the wordlist to this file instead of stdout |
 | `-e` | — | Write collected emails to this file (otherwise previewed on stderr) |
-| `-sort` | `freq` | Wordlist order: `freq` (most frequent first, alphabetical tiebreak) or `alpha` |
+| `-sort` | `freq` | Wordlist order: `freq` (most frequent first), `alpha`, or `signal` (distinctiveness ranking; drops stopwords — see below) |
+| `-exclude` | — | Subtract words in this file (e.g. `rockyou.txt`) from the wordlist; matched case-insensitively |
+| `-top` | `0` | Keep at most N words after ordering and exclusion (`0` = all); most useful with `-sort signal` |
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
 | `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
 | `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
@@ -91,6 +105,57 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 
 Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
+
+## Smart selection: distinctiveness ranking
+
+A naive site crawl dumps every unique word, and for most sites ~90% of that is
+generic boilerplate — `home`, `contact`, `privacy`, `copyright` — that is
+already in every off-the-shelf wordlist. The few genuinely useful terms (product
+names, codenames, in-house jargon) are buried in the noise, and mutating the
+whole pile just multiplies the garbage. `-sort signal` is the answer:
+
+1. **Drops common words** — a built-in, conservative stopword/boilerplate list
+   (English function words, web chrome, file extensions). It never drops a
+   plausible seed like `admin` or a product name.
+2. **Ranks by distinctiveness (TF-IDF across the crawled pages)** — a word on
+   *every* page (nav, footer, legal) scores far below one concentrated on a few,
+   so site-specific vocabulary floats to the top. Built from the crawl itself —
+   no corpus to ship.
+3. **Weights high-signal places** — words in the `<title>`, `<meta>`
+   description/keywords/author, headings, image `alt`, and the URL slug get a
+   boost. Meta content is vocabulary a body-text dump never even sees.
+4. **Subtracts a baseline** (`-exclude rockyou.txt`) — so the output is the
+   *net-new* vocabulary a generic list would miss.
+5. **Keeps the top N** (`-top`) — a short, high-value list instead of thousands
+   of lines.
+
+```sh
+cobweb -depth 2 -lower -sort signal -exclude rockyou.txt -top 300 https://lab.example
+```
+
+The same crawl, two ways — `freq` leads with boilerplate, `signal` leads with
+the real vocabulary and drops the stopwords entirely:
+
+```
+-sort freq                 -sort signal
+----------                 ------------
+about                      swiftsort
+contact                    palletizer
+privacy                    robotics
+swiftsort                  conveyor
+copyright                  gantry
+home                       servo
+palletizer                 codename
+policy                     logistics
+...                        ...
+```
+
+**Curate first, mutate last.** With `-sort signal`, `-mutate` runs *after*
+curation (exclusion and `-top`), expanding only the words that survived — each
+base followed by its variants — so mutation never inflates boilerplate. For
+heavier mutation, pipe the curated list into hashcat/John rules instead.
+
+`signal` is opt-in; the default `-sort freq` behaviour is unchanged.
 
 ## Usernames
 
@@ -134,12 +199,14 @@ test. `Crawl-delay` is not honoured — use `-delay` for pacing. See
 ## Why by hand — not CeWL, not Colly
 
 **Not [CeWL](https://github.com/digininja/CeWL) / CeWLeR.** CeWL (Ruby) and
-CeWLeR (Python) are the established wordlist crawlers and are more featureful
-today. `cobweb` exists to be a single static binary you can drop on any box with
-no Ruby or Python runtime to install, and that cross-compiles to any target in
-one command. A finished Go crawler also exists
-([`cyclone-github/spider`](https://github.com/cyclone-github/spider)); `cobweb`
-is an independent, standard-library reimplementation.
+CeWLeR (Python) are the established wordlist crawlers. Like them, `cobweb`
+harvests words; **unlike** them it can *rank* the result by distinctiveness and
+subtract a baseline (`-sort signal`, `-exclude`) instead of only dumping every
+unique word — see [Smart selection](#smart-selection-distinctiveness-ranking).
+It is also a single static binary you can drop on any box with no Ruby or Python
+runtime, cross-compiling to any target in one command. A finished Go crawler
+also exists ([`cyclone-github/spider`](https://github.com/cyclone-github/spider));
+`cobweb` is an independent, standard-library reimplementation.
 
 **Not [Colly](https://github.com/gocolly/colly) or any scraping framework.** The
 crawler is written by hand on `net/http` + `golang.org/x/net/html`. That is the
@@ -177,17 +244,19 @@ go vet ./...
 ```
 
 Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/extract`
-(word and email extraction), `internal/output` (wordlist/email writers),
+(word and email extraction), `internal/score` (distinctiveness ranking and the
+embedded stopword list), `internal/output` (wordlist/email writers),
 `internal/mutate` (wordlist mutation), `internal/robots` (robots.txt parsing and
 matching). Non-obvious decisions are logged in [`DECISIONS.md`](DECISIONS.md);
 security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.3.0`. v1 (crawl, word/email extraction, output), the
-v1.1 additions — username derivation (`-u`/`-names`) and optional mutation
-(`-mutate`) — and optional `robots.txt` support (`-robots`) are implemented and
-tested.
+Early development, `v0.4.0`. Implemented and tested: v1 (crawl, word/email
+extraction, output); the v1.1 additions — username derivation (`-u`/`-names`)
+and optional mutation (`-mutate`); optional `robots.txt` support (`-robots`);
+and the smart-selection layer — distinctiveness ranking (`-sort signal`),
+baseline subtraction (`-exclude`) and top-N (`-top`).
 
 ## License
 
