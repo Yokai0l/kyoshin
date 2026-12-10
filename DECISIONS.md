@@ -421,11 +421,14 @@ context → options → choice → why.
   documented in the package doc, is that "distinctive" means *relative to this
   site*, not to general English; `-exclude` with a baseline list covers the
   general-English case when wanted.
-- IDF is smoothed (`log((N+1)/(df+1)) + 1`) and TF is sublinear
-  (`1 + log(tf)`): the smoothing keeps every score positive and makes a
-  single-page crawl degrade gracefully to a frequency ranking (uniform IDF)
-  rather than producing all-zero scores; the sublinear TF stops sheer repetition
-  from dominating distinctiveness.
+- IDF is `log((N+1)/df)` and TF is sublinear (`1 + log(tf)`): a word on every
+  page (df == N) gets an IDF near 0 and sinks multiplicatively however often it
+  repeats, while the `N+1` numerator keeps a single-page crawl (df == N == 1) at
+  a uniform positive IDF so the ranking there falls back to frequency; the
+  sublinear TF stops sheer repetition from dominating distinctiveness. (An
+  earlier `log((N+1)/(df+1)) + 1` form floored the IDF at 1, which let a
+  high-frequency site-wide word outrank a rare distinctive one — the opposite of
+  the goal; corrected in the v0.4.0 review, below.)
 
 ### Stopwords are embedded and deliberately conservative
 - A built-in list (`go:embed stopwords.txt`) drops English function words, web
@@ -469,3 +472,38 @@ context → options → choice → why.
   contract while making the smart path the *recommended* one in the docs. Built
   in focused commits (score package; CLI/output wiring; structural extraction),
   each compiling with ≥1 test and the full local gate green.
+
+### What the v0.4.0 review fixed
+- The layer went through the same adversarial review as earlier stages: three
+  independent reviewers (scoring math; CLI/output wiring and regressions;
+  structural extraction), each finding verified against the code before any fix.
+  Seven findings, all confirmed and fixed; the gate stayed green throughout.
+- **IDF floor defeated the feature (important).** The original
+  `log((N+1)/(df+1)) + 1` floored every-page words at IDF 1, so a high-frequency
+  site-wide word (e.g. a tagline on all 20 pages) outranked a rare distinctive
+  term — the exact thing the ranking promises to prevent. The early tests missed
+  it because their boilerplate had low frequency. Fixed to `log((N+1)/df)` and
+  covered by a new high-frequency-boilerplate test.
+- **Stopwords dropped plausible seeds (important).** `welcome` (a top-20 breach
+  password), plus `online` and `company`, were in the list, so signal mode
+  silently dropped them — violating the list's own stated invariant. Removed;
+  `IsStopword` now has a regression test asserting they are kept.
+- **Signal tokens double-counted frequency (minor).** Structural tokens ran
+  through the same `note()` as body tokens, inflating a word's term frequency
+  *and* giving it the 2× boost, which also made the boost test vacuous.
+  AddDocument now lets signal tokens only boost (a structural-only word is still
+  counted once so it remains a candidate); the boost test is now meaningful.
+- **Inert-container leak (important).** `<img alt>` / selected `<meta content>`
+  inside `<template>`/`<svg>` were harvested into the signal (and so boosted),
+  though the text path already skips such containers — `<template>` is ubiquitous
+  and inert. Both are now gated on `!skipText`, with a regression test.
+- **Summary mis-count (minor regression).** In freq/alpha mode the stderr
+  "N words" was taken before `-exclude`/`-top` were applied at write time, so it
+  overcounted; the signal branch was already correct. The writers now return the
+  number actually written and both branches use it.
+- **Empty -exclude file (nit).** `loadExcludeSet` returned a non-nil empty map
+  for a blank file, so the summary falsely noted "(excluded baseline)" and every
+  word paid a needless `ToLower`. It now returns nil, i.e. behaves as if
+  `-exclude` were absent.
+- **Zero-value Ranker (nit).** Documented that `Ranker`'s zero value is unusable
+  and `NewRanker` is required (its maps must be initialised).

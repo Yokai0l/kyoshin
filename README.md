@@ -133,22 +133,26 @@ whole pile just multiplies the garbage. `-sort signal` is the answer:
 cobweb -depth 2 -lower -sort signal -exclude rockyou.txt -top 300 https://lab.example
 ```
 
-The same crawl, two ways — `freq` leads with boilerplate, `signal` leads with
-the real vocabulary and drops the stopwords entirely:
+The same crawl, two ways — `freq` leads with boilerplate; `signal` drops the
+stopwords and leads with site-specific vocabulary, ranked by *within-site*
+distinctiveness (terms concentrated on a few pages rank above ones repeated
+site-wide, so a ubiquitous brand term ranks below rarer jargon):
 
 ```
--sort freq                 -sort signal
-----------                 ------------
-about                      swiftsort
-contact                    palletizer
-privacy                    robotics
-swiftsort                  conveyor
-copyright                  gantry
-home                       servo
-palletizer                 codename
-policy                     logistics
-...                        ...
+-sort freq        -sort signal
+----------        ------------
+about             codename
+contact           gantry
+privacy           logistics
+swiftsort         servo
+copyright         warehouses
+home              zephyr
+palletizer        swiftsort
+policy            palletizer
 ```
+
+Every word in the `signal` column is site-specific; six of the eight `freq`
+words are generic boilerplate a baseline list already covers.
 
 **Curate first, mutate last.** With `-sort signal`, `-mutate` runs *after*
 curation (exclusion and `-top`), expanding only the words that survived — each

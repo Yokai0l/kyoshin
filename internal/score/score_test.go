@@ -47,9 +47,26 @@ func TestRankFavorsDistinctiveOverBoilerplate(t *testing.T) {
 	}
 }
 
+func TestRankDownranksHighFrequencyBoilerplate(t *testing.T) {
+	// A word on every page, repeated, is site-wide boilerplate: it must rank
+	// below a distinctive word seen once, even though its raw frequency is far
+	// higher. This is the case the IDF must get right (a naive floored IDF lets
+	// the frequent word win).
+	r := NewRanker()
+	for i := 0; i < 5; i++ {
+		r.AddDocument([]string{"boiler", "boiler", "boiler"}, nil) // tf=15, df=5
+	}
+	r.AddDocument([]string{"codename"}, nil) // tf=1, df=1 — only on this page
+	got := rankOrder(r)
+	if ci, bi := indexOf(got, "codename"), indexOf(got, "boiler"); ci == -1 || bi == -1 || ci > bi {
+		t.Errorf("distinctive codename should outrank every-page boiler; got %v", got)
+	}
+}
+
 func TestRankSignalBoost(t *testing.T) {
-	// Two words with identical frequency/document stats; only "alpha" appears in
-	// a high-signal place, so it must rank first.
+	// alpha and beta have identical tf/df (signal tokens no longer inflate term
+	// frequency), so only the signal boost distinguishes them: alpha, boosted,
+	// must rank first.
 	r := NewRanker()
 	r.AddDocument([]string{"alpha", "beta"}, []string{"alpha"})
 	got := rankOrder(r)
@@ -85,7 +102,7 @@ func TestIsStopword(t *testing.T) {
 			t.Errorf("IsStopword(%q) = false, want true", w)
 		}
 	}
-	for _, w := range []string{"palletizer", "admin", "password", "acme"} {
+	for _, w := range []string{"palletizer", "admin", "password", "acme", "welcome", "company"} {
 		if IsStopword(w) {
 			t.Errorf("IsStopword(%q) = true, want false (never drop a plausible seed)", w)
 		}

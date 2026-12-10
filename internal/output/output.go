@@ -64,9 +64,10 @@ type WordlistOptions struct {
 
 // WriteWordlist writes counts to w, one word per line, ordered per opts.Sort
 // (freq or alpha), after dropping excluded words and capping to opts.Limit.
-// With opts.Count each line is "<freq> <word>" (for inspection, not piping).
+// With opts.Count each line is "<freq> <word>" (for inspection, not piping). It
+// returns the number of words actually written (post-exclusion, post-limit).
 // SortSignal is not handled here — rank with internal/score and use WriteRanked.
-func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) error {
+func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) (int, error) {
 	type wordCount struct {
 		word string
 		n    int
@@ -89,16 +90,18 @@ func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) err
 }
 
 // WriteRanked writes words to w in the given order (as produced by a ranker),
-// applying the same exclusion, limit and count-prefix rules as WriteWordlist.
-// counts supplies the frequency shown with opts.Count.
-func WriteRanked(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) error {
+// applying the same exclusion, limit and count-prefix rules as WriteWordlist,
+// and returns the number of words actually written. counts supplies the
+// frequency shown with opts.Count.
+func WriteRanked(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) (int, error) {
 	return writeWords(w, words, counts, opts)
 }
 
 // writeWords writes the already-ordered words to w, skipping any whose lowercase
 // form is in opts.Exclude, stopping once opts.Limit words have been written
-// (0 = no limit), and prefixing the frequency from counts when opts.Count.
-func writeWords(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) error {
+// (0 = no limit), and prefixing the frequency from counts when opts.Count. It
+// returns the number of words written.
+func writeWords(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) (int, error) {
 	bw := bufio.NewWriter(w)
 	written := 0
 	for _, word := range words {
@@ -108,7 +111,6 @@ func writeWords(w io.Writer, words []string, counts map[string]int, opts Wordlis
 		if opts.Limit > 0 && written >= opts.Limit {
 			break
 		}
-		written++
 		var err error
 		if opts.Count {
 			_, err = fmt.Fprintf(bw, "%d %s\n", counts[word], word)
@@ -116,10 +118,11 @@ func writeWords(w io.Writer, words []string, counts map[string]int, opts Wordlis
 			_, err = fmt.Fprintln(bw, word)
 		}
 		if err != nil {
-			return err
+			return written, err
 		}
+		written++
 	}
-	return bw.Flush()
+	return written, bw.Flush()
 }
 
 // WriteEmails writes the addresses to w, one per line, sorted for stable output.

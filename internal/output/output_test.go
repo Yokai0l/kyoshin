@@ -8,7 +8,7 @@ import (
 func render(t *testing.T, counts map[string]int, opts WordlistOptions) string {
 	t.Helper()
 	var b strings.Builder
-	if err := WriteWordlist(&b, counts, opts); err != nil {
+	if _, err := WriteWordlist(&b, counts, opts); err != nil {
 		t.Fatalf("WriteWordlist: %v", err)
 	}
 	return b.String()
@@ -118,11 +118,15 @@ func TestWriteRankedPreservesOrder(t *testing.T) {
 	counts := map[string]int{"zulu": 1, "alpha": 9, "mike": 5}
 	var b strings.Builder
 	opts := WordlistOptions{Count: true, Exclude: map[string]bool{"mike": true}}
-	if err := WriteRanked(&b, words, counts, opts); err != nil {
+	n, err := WriteRanked(&b, words, counts, opts)
+	if err != nil {
 		t.Fatalf("WriteRanked: %v", err)
 	}
 	if got, want := b.String(), "1 zulu\n9 alpha\n"; got != want {
 		t.Errorf("ranked = %q, want %q", got, want)
+	}
+	if n != 2 {
+		t.Errorf("written count = %d, want 2 (mike excluded)", n)
 	}
 }
 

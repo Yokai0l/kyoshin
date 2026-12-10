@@ -189,11 +189,9 @@ reply
 posted
 loading
 please
-welcome
 website
 site
 web
-online
 link
 links
 button
@@ -208,7 +206,6 @@ contact
 map
 directions
 hours
-company
 copyrighted
 
 # --- file extensions / web asset noise (often leak in via URL slugs) ---

@@ -254,18 +254,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			ranker.AddDocument(extract.Filter(result.Pages[i].Text, opts), signalTokens(&result.Pages[i], opts))
 		}
 		words, rankCounts := curate(ranker.Rank(), excludeSet, *top)
-		wordlistLen = len(words)
 		if *mutateOn {
 			words, rankCounts = expandOrdered(words, rankCounts, mutateOpts)
-			wordlistLen = len(words)
 		}
-		werr = output.WriteRanked(wordlistW, words, rankCounts, output.WordlistOptions{Count: *count})
+		wordlistLen, werr = output.WriteRanked(wordlistW, words, rankCounts, output.WordlistOptions{Count: *count})
 	} else {
 		if *mutateOn {
 			counts = mutate.Expand(counts, mutateOpts)
 		}
-		wordlistLen = len(counts)
-		werr = output.WriteWordlist(wordlistW, counts, output.WordlistOptions{
+		wordlistLen, werr = output.WriteWordlist(wordlistW, counts, output.WordlistOptions{
 			Sort: sortMode, Count: *count, Exclude: excludeSet, Limit: *top,
 		})
 	}
@@ -378,7 +375,13 @@ func loadExcludeSet(path string) (map[string]bool, error) {
 			set[w] = true
 		}
 	}
-	return set, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if len(set) == 0 {
+		return nil, nil // empty/blank file: behave as if -exclude were absent
+	}
+	return set, nil
 }
 
 // curate turns a distinctiveness ranking into an ordered word list plus a

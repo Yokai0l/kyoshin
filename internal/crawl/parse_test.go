@@ -88,6 +88,31 @@ func TestExtractPageSignal(t *testing.T) {
 	}
 }
 
+func TestExtractPageSignalSkipsInertContainers(t *testing.T) {
+	// <meta>/<img> inside an inert container (<template>, <svg>) must not be
+	// harvested into signal — same invariant the text path already honours.
+	const doc = `<!doctype html><html><head>
+<template><meta name="description" content="inerttemplatemeta"></template>
+</head><body>
+<template><img alt="inerttemplatealt"></template>
+<svg><foreignObject><img alt="inertsvgalt"></foreignObject></svg>
+<img alt="realbodyalt">
+</body></html>`
+
+	_, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(signal, "realbodyalt") {
+		t.Errorf("a real body <img alt> should reach signal; got:\n%s", signal)
+	}
+	for _, bad := range []string{"inerttemplatemeta", "inerttemplatealt", "inertsvgalt"} {
+		if strings.Contains(signal, bad) {
+			t.Errorf("inert-container content %q leaked into signal; got:\n%s", bad, signal)
+		}
+	}
+}
+
 func TestExtractPageLinks(t *testing.T) {
 	const doc = `<html><head><base href="http://example.com/base/"></head><body>
 <a href="foo.html">rel</a>

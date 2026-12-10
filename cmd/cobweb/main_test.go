@@ -314,10 +314,11 @@ func TestRunSignalRanksDistinctiveAndDropsStopwords(t *testing.T) {
 	if pi < 0 || wi < 0 || gi < 0 {
 		t.Fatalf("expected palletizer, widget and gizmo in output; got:\n%s", got)
 	}
-	// Distinctive-but-less-frequent beats site-wide boilerplate: palletizer (one
-	// page, repeated) outranks widget (every page), which outranks lone gizmo.
-	if !(pi < wi && wi < gi) {
-		t.Errorf("ranking order wrong: palletizer=%d widget=%d gizmo=%d\n%s", pi, wi, gi, got)
+	// palletizer (distinctive, repeated on one page) ranks first; gizmo
+	// (distinctive, one page) next; widget — on *every* page — is site-wide
+	// boilerplate and sinks to the bottom despite its higher raw frequency.
+	if !(pi < gi && gi < wi) {
+		t.Errorf("ranking order wrong: palletizer=%d gizmo=%d widget=%d\n%s", pi, gi, wi, got)
 	}
 	if !strings.Contains(errb.String(), "signal-ranked") {
 		t.Errorf("summary should note signal-ranked; got:\n%s", errb.String())
@@ -394,6 +395,30 @@ func TestRunSignalMutateCuratesThenMutates(t *testing.T) {
 	// Words that did not survive curation must not be mutated (or present).
 	if strings.Contains(got, "widget") || strings.Contains(got, "gizmo") {
 		t.Errorf("curate-then-mutate leaked a non-survivor:\n%s", got)
+	}
+}
+
+func TestRunSummaryCountMatchesOutputWithTop(t *testing.T) {
+	// The stderr "N words" count must equal the number of words actually
+	// written, including in freq mode when -top caps the output.
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>alpha alpha alpha beta beta gamma delta epsilon</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", "-min", "3", "-top", "2", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	gotLines := len(wordLines(out.String()))
+	if gotLines != 2 {
+		t.Fatalf("-top 2 should write 2 words; wrote %d:\n%s", gotLines, out.String())
+	}
+	if !strings.Contains(errb.String(), "2 words") {
+		t.Errorf("summary should report 2 words to match the output; got:\n%s", errb.String())
 	}
 }
 

@@ -65,8 +65,9 @@ type Scored struct {
 
 // Ranker accumulates a TF-IDF-style model across crawled pages and ranks the
 // candidate words by distinctiveness. Feed it one AddDocument call per page,
-// then call Rank. It is not safe for concurrent use: cobweb's coordinator hands
-// pages to it serially, after the crawl, so no locking is needed.
+// then call Rank. The zero value is not usable — obtain one from NewRanker. It
+// is not safe for concurrent use: cobweb's coordinator hands pages to it
+// serially, after the crawl, so no locking is needed.
 type Ranker struct {
 	tf    map[string]int // total term frequency across all documents
 	df    map[string]int // document frequency: number of documents containing the word
@@ -86,23 +87,28 @@ func NewRanker() *Ranker {
 // AddDocument folds one page into the model. words are the page's filtered body
 // tokens, with repeats kept so term frequency is accurate; signal are tokens
 // from high-signal places (title, meta, headings, image alt, URL slug) that
-// earn a ranking boost. A word counts toward document frequency once per page
-// no matter how often it repeats.
+// earn a ranking boost. Signal tokens only boost — they do not inflate the term
+// frequency of a word already counted from the body — except that a signal
+// token absent from the body (for example one that comes only from a <meta> tag
+// or alt text) is counted once so it becomes a rankable candidate at all. A word
+// counts toward document frequency at most once per page.
 func (r *Ranker) AddDocument(words, signal []string) {
 	r.ndocs++
 	seen := make(map[string]struct{}, len(words)+len(signal))
-	note := func(w string) {
+	for _, w := range words {
 		r.tf[w]++
 		if _, ok := seen[w]; !ok {
 			seen[w] = struct{}{}
 			r.df[w]++
 		}
 	}
-	for _, w := range words {
-		note(w)
-	}
 	for _, w := range signal {
-		note(w)
+		if _, ok := seen[w]; !ok {
+			// Not seen in the body this document: count it once as a candidate.
+			seen[w] = struct{}{}
+			r.tf[w]++
+			r.df[w]++
+		}
 		r.boost[w]++
 	}
 }
@@ -117,10 +123,12 @@ func (r *Ranker) Rank() []Scored {
 		if IsStopword(w) {
 			continue
 		}
-		// Smoothed IDF: a word on every page (df == ndocs) tends to 1, a rare
-		// word scores higher, and a single-page crawl gives every word idf == 1
-		// so the ranking falls back to term frequency.
-		idf := math.Log((n+1)/(float64(r.df[w])+1)) + 1
+		// IDF: a word on every page (df == ndocs) gets an idf near 0, so site-wide
+		// boilerplate is pushed down multiplicatively no matter how often it
+		// repeats. The +1 numerator smoothing keeps it defined and positive, and
+		// makes a single-page crawl (df == ndocs == 1) give every word the same
+		// idf so the ranking there falls back to term frequency.
+		idf := math.Log((n + 1) / float64(r.df[w]))
 		// Sublinear term frequency so sheer repetition cannot dominate.
 		tfWeight := 1 + math.Log(float64(tf))
 		s := tfWeight * idf

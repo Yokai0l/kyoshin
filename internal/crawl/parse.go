@@ -92,17 +92,23 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 					}
 				}
 			case atom.Meta:
-				name, _ := attrVal(n, "name")
-				prop, _ := attrVal(n, "property")
-				if signalMetaNames[strings.ToLower(strings.TrimSpace(name))] ||
-					signalMetaProps[strings.ToLower(strings.TrimSpace(prop))] {
-					if content, ok := attrVal(n, "content"); ok {
-						addSignal(content)
+				// Gate on skipText like the text path, so a <meta>/<img> inside an
+				// inert container (<template>, <svg>, ...) is not harvested.
+				if !skipText {
+					name, _ := attrVal(n, "name")
+					prop, _ := attrVal(n, "property")
+					if signalMetaNames[strings.ToLower(strings.TrimSpace(name))] ||
+						signalMetaProps[strings.ToLower(strings.TrimSpace(prop))] {
+						if content, ok := attrVal(n, "content"); ok {
+							addSignal(content)
+						}
 					}
 				}
 			case atom.Img:
-				if alt, ok := attrVal(n, "alt"); ok {
-					addSignal(alt)
+				if !skipText {
+					if alt, ok := attrVal(n, "alt"); ok {
+						addSignal(alt)
+					}
 				}
 			}
 		case html.TextNode:
