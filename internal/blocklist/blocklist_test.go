@@ -76,3 +76,19 @@ func TestListIsSubstantial(t *testing.T) {
 		t.Errorf("blocklist Size() = %d, want >= 5000 (did common.txt embed?)", n)
 	}
 }
+
+func TestIsFunctionWord(t *testing.T) {
+	// Pure grammatical glue is a function word (case-insensitive).
+	for _, w := range []string{"the", "The", "of", "at", "and", "on", "with", "they", "would"} {
+		if !IsFunctionWord(w) {
+			t.Errorf("IsFunctionWord(%q) = false, want true", w)
+		}
+	}
+	// Content and web-chrome words are NOT function words — even ones that are in
+	// the big blocklist or the stopword set — so they can anchor a phrase edge.
+	for _, w := range []string{"sort", "home", "contact", "cold", "chain", "swiftsort", "palletizing"} {
+		if IsFunctionWord(w) {
+			t.Errorf("IsFunctionWord(%q) = true, want false", w)
+		}
+	}
+}

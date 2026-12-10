@@ -593,6 +593,27 @@ func TestRunRejectsEmptyCommonFile(t *testing.T) {
 	}
 }
 
+func TestPhraseKeepDropsEdgeFunctionWords(t *testing.T) {
+	cases := []struct {
+		words []string
+		keep  bool
+	}{
+		{[]string{"cold", "chain"}, true},          // content words both ends
+		{[]string{"real", "time"}, true},           // content words both ends
+		{[]string{"swift", "sort"}, true},          // "sort" is web-chrome, NOT a function word
+		{[]string{"the", "swift"}, false},          // leading function word
+		{[]string{"team", "at"}, false},            // trailing function word
+		{[]string{"of", "the"}, false},             // all function words
+		{[]string{"cash", "on", "delivery"}, true}, // interior function word is fine
+		{nil, false}, // empty
+	}
+	for _, c := range cases {
+		if got := phraseKeep(c.words); got != c.keep {
+			t.Errorf("phraseKeep(%v) = %v, want %v", c.words, got, c.keep)
+		}
+	}
+}
+
 // phraseSite serves a page where "Swift Sort" recurs (h1 + body) and the body
 // also contains an all-function-word adjacency ("contact us"). It drives the
 // phrase tests.

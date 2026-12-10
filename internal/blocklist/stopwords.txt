@@ -1,4 +1,4 @@
-# Built-in common-word list for -sort signal (one word per line, lowercased).
+# Built-in web-chrome / stopword list (one word per line, lowercased).
 # Blank lines and '#' comments are ignored.
 #
 # Scope note: this is a curated set of English function words and generic

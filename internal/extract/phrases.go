@@ -28,9 +28,9 @@ type PhraseOptions struct {
 // is worth more than catching those.
 //
 // The optional keep predicate decides which phrases to count; cmd uses it to
-// drop groups made entirely of stopwords ("of the"). A nil predicate counts
-// every phrase. PhraseCounter is not safe for concurrent use — the crawler adds
-// pages to it serially, after the crawl.
+// drop groups whose first or last word is a function word ("the swift",
+// "team at"). A nil predicate counts every phrase. PhraseCounter is not safe
+// for concurrent use — the crawler adds pages to it serially, after the crawl.
 type PhraseCounter struct {
 	opts   PhraseOptions
 	keep   func(words []string) bool

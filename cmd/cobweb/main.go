@@ -467,19 +467,20 @@ func previewList(w io.Writer, label string, items []string) {
 	}
 }
 
-// phraseKeep drops phrases made entirely of function words ("of the", "to the"),
-// which are useless as password material; a group with at least one non-function
-// word is kept. It uses the SMALL stopword set (blocklist.IsStopword), not the
-// full common-words blocklist, so a phrase like "cold chain" survives even
-// though "cold" and "chain" are common words on their own. It is the keep
-// predicate handed to extract.NewPhraseCounter.
+// phraseKeep drops a phrase whose first or last word is a pure function word —
+// an article/preposition/conjunction/pronoun/auxiliary ("the swift", "team at",
+// "contact us", "of the"). Those padding adjacencies are what a sliding window
+// throws off. The useful multi-word terms have content words at both ends
+// ("cold chain", "swift sort", "real time"); an interior function word is fine
+// and often essential ("cash on delivery"). It uses blocklist.IsFunctionWord,
+// deliberately NOT the big common-words blocklist nor the web-chrome stopword
+// set, so a content word that happens to be generic ("sort", "home") still
+// anchors a phrase. It is the keep predicate handed to extract.NewPhraseCounter.
 func phraseKeep(words []string) bool {
-	for _, w := range words {
-		if !blocklist.IsStopword(w) {
-			return true
-		}
+	if len(words) == 0 {
+		return false
 	}
-	return false
+	return !blocklist.IsFunctionWord(words[0]) && !blocklist.IsFunctionWord(words[len(words)-1])
 }
 
 // previewPhrases prints the most frequent phrases to w (at most limit), highest
