@@ -10,13 +10,14 @@ like *rockyou* miss. From the same crawl it also collects the email addresses it
 finds. The wordlist is meant to be piped straight into a password cracker such
 as **hashcat** or **John the Ripper**.
 
-The point of difference is **`-sort signal`**: instead of dumping every unique
-word (where the handful of useful terms drown in generic boilerplate), it
-*ranks* words by how distinctive they are to the site, drops common/stopwords,
-pulls from high-signal places (title, meta, headings, URL slugs), and can
-subtract a baseline list so the output is the net-new vocabulary a generic list
-would miss. See [Smart selection](#smart-selection-distinctiveness-ranking). (A
-plain frequency dump — what CeWL does — is still there as `-sort freq`.)
+The point of difference is the **built-in common-words blocklist**: instead of
+dumping every unique word (where the handful of useful terms drown in generic
+boilerplate), cobweb drops everything that appears in a large list of common
+English words and web chrome, leaving only the site's own vocabulary — brand and
+product names, local jargon, coined terms — ordered by how often it appears on
+the site. Coined words (a product name in no dictionary) always survive; the
+company's own name is force-kept even if it is itself a common word. See
+[Cleaning the wordlist](#cleaning-the-wordlist-the-common-words-blocklist).
 
 It is a single static Go binary — no runtime to install — built by hand on the
 standard library (plus `golang.org/x/net` for correct HTML parsing and
@@ -53,12 +54,11 @@ linux/amd64, linux/arm64, darwin/arm64 and windows/amd64.
 Against a lab target you control:
 
 ```sh
-# Recommended: distinctiveness-ranked, top 500 site-specific terms,
-# with words already in rockyou subtracted — the net-new vocabulary
-cobweb -depth 2 -lower -sort signal -exclude rockyou.txt -top 500 https://lab.example | tee site.txt
+# Typical run: the site's own vocabulary, lowercased, saved with tee
+cobweb -depth 2 -lower https://lab.example | tee site.txt
 
-# Classic frequency dump (what CeWL does) to stdout, saved with tee
-cobweb -depth 2 -delay 200ms https://lab.example | tee site.txt
+# Subtract words already in rockyou, keep the top 500 — the net-new vocabulary
+cobweb -depth 2 -lower -exclude rockyou.txt -top 500 https://lab.example | tee site.txt
 
 # Lowercase, keep words with digits; write wordlist and emails to files
 cobweb -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.example
@@ -66,8 +66,8 @@ cobweb -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.examp
 # See which words dominate the site (counts, not for piping)
 cobweb -depth 2 -count https://lab.example | head -30
 
-# Pipe straight into hashcat (rank first, let hashcat rules do the mutation)
-cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt -
+# Pipe straight into hashcat (let hashcat rules do the mutation)
+cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 ```
 
 `cobweb` prints the wordlist to **stdout** and a short progress/summary line to
@@ -82,7 +82,7 @@ cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt 
 | `-workers` | `10` | Number of concurrent fetchers |
 | `-delay` | `0` | Politeness delay between requests, per worker (e.g. `200ms`) |
 | `-timeout` | `10s` | Per-request timeout |
-| `-ua` | `cobweb/0.4` | User-Agent header |
+| `-ua` | `cobweb/0.6` | User-Agent header |
 | `-scope` | `domain` | `domain` (exact host) or `subdomains` (the registered domain and its subdomains) |
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
@@ -94,9 +94,9 @@ cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt 
 | `-with-numbers` | `false` | Keep words containing digits |
 | `-w` | — | Write the wordlist to this file instead of stdout |
 | `-e` | — | Write collected emails to this file (otherwise previewed on stderr) |
-| `-sort` | `freq` | Wordlist order: `freq` (most frequent first), `alpha`, or `signal` (distinctiveness ranking; drops stopwords — see below) |
-| `-exclude` | — | Subtract words in this file (e.g. `rockyou.txt`) from the wordlist; matched case-insensitively |
-| `-top` | `0` | Keep at most N words after ordering and exclusion (`0` = all); most useful with `-sort signal` |
+| `-common` | — | Replace the built-in common-words blocklist with this file (one word per line) |
+| `-exclude` | — | Also subtract words in this file (e.g. `rockyou.txt`) from the wordlist; matched case-insensitively |
+| `-top` | `0` | Keep at most N words after ordering and exclusion (`0` = all) |
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
 | `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
 | `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
@@ -108,60 +108,67 @@ cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt 
 Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
 
-## Smart selection: distinctiveness ranking
+## Cleaning the wordlist: the common-words blocklist
 
 A naive site crawl dumps every unique word, and for most sites ~90% of that is
-generic boilerplate — `home`, `contact`, `privacy`, `copyright` — that is
+generic boilerplate — `home`, `contact`, `privacy`, `founded`, `every` — that is
 already in every off-the-shelf wordlist. The few genuinely useful terms (product
 names, codenames, in-house jargon) are buried in the noise, and mutating the
-whole pile just multiplies the garbage. `-sort signal` is the answer:
+whole pile just multiplies the garbage.
 
-1. **Drops common words** — a built-in, conservative stopword/boilerplate list
-   (English function words, web chrome, file extensions). It never drops a
-   plausible seed like `admin` or a product name.
-2. **Ranks by distinctiveness (TF-IDF across the crawled pages)** — a word on
-   *every* page (nav, footer, legal) scores far below one concentrated on a few,
-   so site-specific vocabulary floats to the top. Built from the crawl itself —
-   no corpus to ship.
-3. **Weights high-signal places** — words in the `<title>`, `<meta>`
-   description/keywords/author, headings, image `alt`, and the URL slug get a
-   boost. Meta content is vocabulary a body-text dump never even sees.
-4. **Subtracts a baseline** (`-exclude rockyou.txt`) — so the output is the
-   *net-new* vocabulary a generic list would miss.
-5. **Keeps the top N** (`-top`) — a short, high-value list instead of thousands
-   of lines.
+cobweb's fix is deliberately simple, not a per-site score: **block the common
+words.** Every crawled word that appears in a large built-in list of common
+English (≈10k frequency-ranked words, plus web-chrome terms like `nav`/`footer`
+and asset noise like `svg`/`aspx`) is dropped. What remains is the site's own
+vocabulary, ordered by how often it appeared on the site. Two properties fall
+out of this for free:
+
+- **Coined words always survive.** A product name like `swiftsort` is in no
+  dictionary, so it is never on the blocklist — exactly the seed a generic list
+  can't have.
+- **The company name isn't buried.** Ordering by raw site frequency keeps a
+  frequent term (the company name, the flagship product) near the top. And if
+  the company name happens to *be* a common word (`apple`, `shell`), the start
+  URL's own host labels are force-kept so the blocklist never removes it.
+
+A real run against a 6-page demo site (`palisade.example`, a robotics company):
 
 ```sh
-cobweb -depth 2 -lower -sort signal -exclude rockyou.txt -top 300 https://lab.example
+cobweb -depth 1 -lower https://palisade.example
+```
+```
+palisade swiftsort palletizing robotics conveyor zephyr warehouses
+okafor pallets cto refrigerated servo throughput
 ```
 
-The same crawl, two ways — `freq` leads with boilerplate; `signal` drops the
-stopwords and leads with site-specific vocabulary, ranked by *within-site*
-distinctiveness (terms concentrated on a few pages rank above ones repeated
-site-wide, so a ubiquitous brand term ranks below rarer jargon):
+Thirteen words, all site-specific — the company name leads, the product and
+jargon follow. The generic filler a plain frequency dump would have surfaced
+(`the`, `home`, `about`, `careers`, `founded`, `builds`, `day`…) is simply gone,
+and the old URL-slug noise (`index`) never appears because paths aren't mined.
 
-```
--sort freq        -sort signal
-----------        ------------
-about             codename
-contact           gantry
-privacy           logistics
-swiftsort         servo
-copyright         warehouses
-home              zephyr
-palletizer        swiftsort
-policy            palletizer
-```
+Two optional refinements layer on top:
 
-Every word in the `signal` column is site-specific; six of the eight `freq`
-words are generic boilerplate a baseline list already covers.
+- **`-exclude rockyou.txt`** subtracts a baseline list, so the output is the
+  *net-new* vocabulary a generic crack won't already cover. (Situational: a
+  strong site word may itself be in rockyou, and with `-mutate` the base is
+  dropped before its variants are formed — so use it to trim, not by default.)
+- **`-top N`** keeps a short, high-value head instead of the whole tail.
+- **`-common <file>`** swaps the built-in list for your own (one word per line)
+  — e.g. a smaller top-3k list to keep more borderline jargon, or a
+  language-specific list for a non-English target.
 
-**Curate first, mutate last.** With `-sort signal`, `-mutate` runs *after*
-curation (exclusion and `-top`), expanding only the words that survived — each
+**Curate first, mutate last.** With `-mutate`, expansion runs *after* the
+blocklist, exclusion and `-top` — only the surviving words are mutated, each
 base followed by its variants — so mutation never inflates boilerplate. For
 heavier mutation, pipe the curated list into hashcat/John rules instead.
 
-`signal` is opt-in; the default `-sort freq` behaviour is unchanged.
+**Honest trade-off.** The blocklist is aggressive by design: a few generic
+*industry* nouns that are common English (`warehouse`, `logistics`, `cold`) get
+cut along with the filler, because frequency can't tell "boring verb" from
+"boring noun that happens to be your sector." The distinctive names survive
+regardless, and multi-word terms are recoverable with [`-phrases`](#phrases--phrases)
+(`cold chain` is kept even though `cold` and `chain` are not). Dial it back with
+a smaller `-common` list if a target needs it.
 
 ## Usernames
 
@@ -204,7 +211,10 @@ A cracker can then concatenate or re-case them (`swift sort` → `swiftsort`,
   elements. The trade-off is that a phrase split by an inline tag
   (`<p>Visit <a>SwiftSort</a></p>`) is not captured — avoiding cross-element
   junk is worth more than catching those.
-- Groups made **entirely of stopwords** (`of the`, `to the`) are dropped.
+- Groups made **entirely of function words** (`of the`, `to the`) are dropped,
+  but a phrase whose parts are merely common (`cold chain`) is **kept** — the
+  whole term is distinctive even when the single words are on the wordlist's
+  blocklist.
 - Like emails and usernames, phrases are a **separate stream**: the `-p` file or
   a top-20 stderr preview, never the stdout wordlist. `-p` alone implies
   `-phrases 2`; `-phrases 1` is rejected (that is just the wordlist).
@@ -236,9 +246,9 @@ test. `Crawl-delay` is not honoured — use `-delay` for pacing. See
 **Not [CeWL](https://github.com/digininja/CeWL) / CeWLeR.** CeWL (Ruby) and
 CeWLeR (Python) are the established wordlist crawlers. Like them, `cobweb`
 harvests words and multi-word phrases (`-phrases`, as CeWL's `--groups` does);
-**unlike** them it can *rank* the result by distinctiveness and subtract a
-baseline (`-sort signal`, `-exclude`) instead of only dumping every unique word
-— see [Smart selection](#smart-selection-distinctiveness-ranking).
+**unlike** them it drops generic words against a built-in common-words blocklist
+and can subtract a baseline (`-exclude`) instead of only dumping every unique
+word — see [Cleaning the wordlist](#cleaning-the-wordlist-the-common-words-blocklist).
 It is also a single static binary you can drop on any box with no Ruby or Python
 runtime, cross-compiling to any target in one command. A finished Go crawler
 also exists ([`cyclone-github/spider`](https://github.com/cyclone-github/spider));
@@ -270,7 +280,7 @@ cobweb -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0
 
 Each mutation is applied independently to the base word (no combinations) — for
 anything heavier, use hashcat/John rules. Variants inherit their base word's
-frequency, so `-sort freq` still orders by how common the source word was.
+frequency, so the wordlist still orders by how common the source word was.
 
 ## Development
 
@@ -280,20 +290,21 @@ go vet ./...
 ```
 
 Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/extract`
-(word and email extraction), `internal/score` (distinctiveness ranking and the
-embedded stopword list), `internal/output` (wordlist/email writers),
+(word, email, username and phrase extraction), `internal/blocklist` (the embedded
+common-words and web-chrome blocklists), `internal/output` (wordlist/email writers),
 `internal/mutate` (wordlist mutation), `internal/robots` (robots.txt parsing and
 matching). Non-obvious decisions are logged in [`DECISIONS.md`](DECISIONS.md);
 security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.5.0`. Implemented and tested: v1 (crawl, word/email
+Early development, `v0.6.0`. Implemented and tested: v1 (crawl, word/email
 extraction, output); the v1.1 additions — username derivation (`-u`/`-names`)
 and optional mutation (`-mutate`); optional `robots.txt` support (`-robots`);
-the smart-selection layer — distinctiveness ranking (`-sort signal`), baseline
-subtraction (`-exclude`) and top-N (`-top`); and multi-word phrase extraction
-(`-phrases`/`-p`).
+multi-word phrase extraction (`-phrases`/`-p`); and the common-words blocklist
+that is now the default wordlist behaviour (`-common` to override, `-exclude`
+to subtract a baseline, `-top` to cap). The earlier `-sort signal` TF-IDF ranker
+was removed in `v0.6.0` in favour of the blocklist.
 
 ## License
 

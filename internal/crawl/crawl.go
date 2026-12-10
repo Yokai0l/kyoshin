@@ -115,7 +115,7 @@ func New(cfg Config) (*Crawler, error) {
 		cfg.Depth = 0
 	}
 	if cfg.UserAgent == "" {
-		cfg.UserAgent = "cobweb/0.5"
+		cfg.UserAgent = "cobweb/0.6"
 	}
 
 	sc, err := newScope(cfg.StartURL, cfg.Scope)

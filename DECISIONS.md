@@ -561,3 +561,68 @@ bugs or regressions, and three worthwhile hardening fixes:
   non-zero value below 2 fails fast.
 - Corrected the `Add` doc comment: phrases use raw `Tokenize`, not the wordlist's
   `Filter`, so they intentionally keep digits/short tokens ("launch 2024").
+
+## 2026-12-10 — blocklist replaces TF-IDF ranking (internal/blocklist, v0.6.0)
+
+### Context: distinctiveness ranking optimized the wrong thing
+- `-sort signal` scored each word by `(1+log tf) × log((N+1)/df) × signalBoost`.
+  A live demo exposed two structural failures the knobs could not fix:
+  1. The company name, on *every* page, scored df≈N → idf≈0 → **buried**, even
+     though it is the single most likely password seed.
+  2. Rare-but-generic words ("founded", "engineers", "day") scored high purely
+     for being page-rare, so filler was *promoted*.
+  "Distinctive within this site" is simply not the same objective as "specific
+  to this org and plausibly in a password". No weighting of TF-IDF reconciles
+  them, because a wanted term ("warehouse") and an unwanted one ("founded") can
+  sit at the same frequency.
+
+### Decision: drop the score, block the common words
+- One behavior, no `-sort` switch: crawl → drop every word on a common-words
+  blocklist → order by raw site frequency. Simple and explainable; the whole
+  TF-IDF `internal/score` package was deleted.
+- Frequency ordering fixes failure (1) for free: a frequent term (company name,
+  flagship product) rises to the top instead of being penalized for ubiquity.
+- Coined terms (product names in no dictionary) are on no blocklist, so they
+  always survive — the highest-value, generic-list-can't-have-it seeds.
+
+### Why a frequency list, NOT a dictionary
+- Tested the system dictionary (/usr/share/dict/words, 235k): it is backwards in
+  both directions — it lacks inflections so it *keeps* "founded"/"builds", and it
+  contains real jargon so it *blocks* "zephyr"/"palisade"/"warehouse"/"servo".
+  A bigger list is worse, not better.
+- The right list is the few-thousand *most frequent* English words (which include
+  inflected forms). Embedded google-10000-english (no-swears, MIT; derived from
+  the Google Web Trillion Word Corpus) as internal/blocklist/common.txt, unioned
+  with the small web-chrome/asset stopword list carried over from score.
+- Calibration against the demo: the junk ("founded" 4850, "engineers" 4027,
+  "builds" 8427, "day" 113, "index" 275) is all inside 10k; the jewels
+  (swiftsort, palletizing, conveyor, zephyr, palisade, servo) are in no list.
+  Honest collateral: generic industry nouns that are also common English
+  ("warehouse" 4637, "logistics" 6111, "cold", "chain") are dropped too — there
+  is no frequency cutoff that separates them from same-frequency filler. Accepted
+  the aggressive default (kill filler) since distinctive names survive regardless
+  and the lost nouns are generic enough to be in any baseline list anyway.
+
+### Supporting choices
+- **Force-keep the target's own host labels** (targetKeepSet): a company whose
+  name IS a common word ("apple", "shell") must not be blocklisted away. Labels
+  of the start URL's host, minus "www" and the final TLD label, are kept. Multi-
+  part suffixes (co.uk) are not special-cased — at most one extra generic label
+  may be kept, harmless for a wordlist.
+- **Fold Page.Signal (title/meta/headings/alt) into the word count**, so
+  `<meta keywords>` and heading vocabulary are still harvested — but the URL path
+  is NO LONGER mined (it leaked slug stems like "index"). Dropping the URL-path
+  signal is the fix for that long-standing noise.
+- **Phrases keep the SMALL stopword set** (blocklist.IsStopword), not the big
+  common list: a phrase like "cold chain" or "zephyr falls" must survive even
+  though its parts are common words. Only all-function-word groups ("of the")
+  are dropped.
+- **`-common <file>`** overrides the built-in list (smaller top-N to keep more
+  jargon, or a non-English list); **`-exclude`** still subtracts a baseline on
+  top. Documented that `-exclude` + `-mutate` drops a base before its variants,
+  so `-exclude` is a trim, not a default.
+- **Consequence:** "admin"/"secret"/"password"-style words, which the old small
+  stopword list deliberately kept, are now in the common list and dropped from
+  the wordlist. Correct under the new philosophy — they are generic and already
+  in every baseline list — and they remain non-stopwords, so phrases containing
+  them still form.
