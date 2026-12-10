@@ -650,3 +650,56 @@ wrong-wordlist logic bugs, but one important edge case and some polish:
 - Confirmed intended, not changed: `-exclude` under `-mutate` curates the base
   seeds (then expands), it does not filter mutated variants; this is the
   documented curate-then-mutate model.
+
+## 2026-12-10 — v0.7.0: wider harvesting + weakness fixes
+
+A round of coverage/quality work driven by gaps found while demoing v0.6.0.
+
+### Harvest HTML comments and inline script/JSON string literals
+- The parser read only visible text + structural signal, so two rich sources of
+  org vocabulary were invisible: developer HTML comments (legacy system names,
+  TODOs) and inline `<script>`/JSON config (codenames, env/service names). A live
+  demo confirmed `KestroVault` (a comment) and `bluefin` (a script string) were
+  being missed.
+- Both are now folded into the page's `Signal` stream (counted as words, never
+  into `Text`, so phrase extraction — which reads `Text` only — stays clean).
+- Scripts: only string LITERAL contents are taken (`scriptStrings`), not code
+  identifiers, so generic JS tokens (`function`, `getElementById`) don't leak in;
+  external `src=` scripts aren't fetched. Inert containers (template/svg/style/
+  noscript) are skipped for comments and scripts alike. The inert-mark in the
+  walk moved to AFTER the element's own harvest so a `<script>` reads its parent
+  context.
+
+### Optional sitemap seeding (-sitemap)
+- A link crawl misses orphan/deep pages. `-sitemap` seeds from `/sitemap.xml`
+  and `robots.txt` `Sitemap:` directives. robots.txt is read ONLY for the
+  sitemap hint here — Disallow enforcement stays the separate `-robots` job.
+- A `<sitemapindex>` is followed one level deep. Seeds enter at depth 0 (their
+  links then follow to `-depth`). Hard caps bound fan-out (5000 URLs, 50 child
+  sitemaps, 10 MiB/doc). Off by default, matching `-robots`/`-insecure`: it
+  makes extra requests and can widen a crawl. `parseSitemapLocs` matches local
+  element names so it tolerates the XML namespaces real sitemaps carry.
+
+### Person names → usernames, not the wordlist
+- A byline surname ("okafor") was landing in the wordlist (weak material) and
+  never in usernames (where it is a strong guess). The parser now captures
+  `<meta name="author">` as `Page.Authors`; cmd tokenizes those plus any
+  `-names` values and subtracts the tokens from the wordlist, while deriving
+  them into usernames. Deterministic sources only (author meta + `-names`), no
+  body-text name guessing — that would be error-prone.
+- Risk: an author meta that names a brand, not a person, would lose that token
+  from the wordlist. Mitigated by the existing force-keep of the registrable
+  domain label (so the primary company name is always protected); accepted and
+  documented, since author meta almost always names a person.
+
+### Tighten phrase edges with a function-word list (NOT the stopword bag)
+- The old phrase rule dropped only all-stopword groups, leaking edge padding
+  ("at hello", "team at", "and high"). New rule: drop a phrase whose first or
+  last word is a pure function word.
+- Key subtlety discovered via a failing test: the small stopword set mixes true
+  function words with web-chrome CONTENT words ("sort", "home", "contact").
+  Using it for edge-trimming wrongly killed "swift sort" (sort is UI chrome).
+  So edge-trimming uses a NEW curated `blocklist.IsFunctionWord` set
+  (articles/prepositions/conjunctions/pronouns/auxiliaries only) — grammatical
+  glue that is never a desirable phrase anchor. Interior function words are kept
+  ("cash on delivery"). `IsStopword` now serves only the `-common` override.

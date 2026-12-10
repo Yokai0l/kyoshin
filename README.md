@@ -8,7 +8,10 @@ wordlist from the site's own vocabulary — the product names, local jargon and
 in-house terms that people actually base passwords on, and that generic lists
 like *rockyou* miss. From the same crawl it also collects the email addresses it
 finds. The wordlist is meant to be piped straight into a password cracker such
-as **hashcat** or **John the Ripper**.
+as **hashcat** or **John the Ripper**. It harvests more than visible text:
+titles and meta tags, **HTML comments and inline JSON/JS string literals** (where
+internal system names and codenames hide), and author bylines — and with
+`-sitemap` it seeds from the host's sitemap to reach orphan pages.
 
 The point of difference is the **built-in common-words blocklist**: instead of
 dumping every unique word (where the handful of useful terms drown in generic
@@ -82,12 +85,13 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-workers` | `10` | Number of concurrent fetchers |
 | `-delay` | `0` | Politeness delay between requests, per worker (e.g. `200ms`) |
 | `-timeout` | `10s` | Per-request timeout |
-| `-ua` | `cobweb/0.6` | User-Agent header |
+| `-ua` | `cobweb/0.7` | User-Agent header |
 | `-scope` | `domain` | `domain` (exact host) or `subdomains` (the registered domain and its subdomains) |
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
 | `-insecure` | `false` | Skip TLS certificate verification (dangerous) |
 | `-robots` | `false` | Respect each host's `robots.txt` (off by default; it is advisory, not an access control) |
+| `-sitemap` | `false` | Also seed the crawl from the host's `sitemap.xml` and `robots.txt` `Sitemap:` directives (off by default) |
 | `-min` | `3` | Minimum word length (runes); shorter words are dropped |
 | `-max` | `0` | Maximum word length (`0` = no maximum) |
 | `-lower` | `false` | Lowercase all words |
@@ -98,7 +102,7 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-exclude` | — | Also subtract words in this file (e.g. `rockyou.txt`) from the wordlist; matched case-insensitively |
 | `-top` | `0` | Keep at most N words after ordering and exclusion (`0` = all) |
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
-| `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
+| `-u` | — | Write candidate usernames (from email local-parts, author bylines and `-names`) to this file |
 | `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
 | `-phrases` | `0` | Also extract N-word phrases (n-grams); N must be `≥ 2`; `0` = off |
 | `-p` | — | Write phrases to this file (otherwise a top-20 stderr preview); implies `-phrases 2` |
@@ -187,6 +191,14 @@ Usernames are opt-in — a default run is unchanged — and, like emails, go to
 their file or an stderr preview, never to stdout, so the piped wordlist stays
 clean.
 
+**Author bylines route to usernames, not the wordlist.** Names found in
+`<meta name="author">` (and any you pass with `-names`) are expanded into
+username formats *and* their tokens are removed from the wordlist: a byline
+surname like `okafor` is weak wordlist material but a strong username guess, so
+it belongs on the username list rather than buried in the wordlist. (A name
+token that coincides with the force-kept company label is still kept in the
+wordlist.)
+
 ## Phrases (`-phrases`)
 
 People base passwords on multi-word terms too — product names, taglines, team
@@ -211,10 +223,13 @@ A cracker can then concatenate or re-case them (`swift sort` → `swiftsort`,
   elements. The trade-off is that a phrase split by an inline tag
   (`<p>Visit <a>SwiftSort</a></p>`) is not captured — avoiding cross-element
   junk is worth more than catching those.
-- Groups made **entirely of function words** (`of the`, `to the`) are dropped,
-  but a phrase whose parts are merely common (`cold chain`) is **kept** — the
-  whole term is distinctive even when the single words are on the wordlist's
-  blocklist.
+- A phrase whose **first or last word is a function word** (`the swift`,
+  `team at`, `contact us`) is dropped — that edge padding is window noise. A
+  phrase with content words at both ends is kept even when those words are
+  common (`cold chain`, `swift sort`); an *interior* function word is fine
+  (`cash on delivery`). "Function word" means grammatical glue only
+  (articles/prepositions/pronouns/auxiliaries), not generic content words like
+  `sort` or `home`.
 - Like emails and usernames, phrases are a **separate stream**: the `-p` file or
   a top-20 stderr preview, never the stdout wordlist. `-p` alone implies
   `-phrases 2`; `-phrases 1` is rejected (that is just the wordlist).
@@ -240,6 +255,27 @@ It **fails open**: a missing (`404`), unreachable, or `5xx` `robots.txt` lets
 the crawl proceed rather than silently halting on a target you are cleared to
 test. `Crawl-delay` is not honoured — use `-delay` for pacing. See
 [`DECISIONS.md`](DECISIONS.md) for the finer points.
+
+## Sitemap seeding (`-sitemap`)
+
+A pure link crawl only reaches pages linked from the seed page; orphan and deep
+pages — often the ones with the richest internal vocabulary — are missed. Pass
+`-sitemap` to also seed from the host's sitemaps:
+
+- `/sitemap.xml` (the conventional location), and
+- every `Sitemap:` directive in `robots.txt` (read for that hint only — this
+  does **not** enforce `Disallow`; that stays the separate, opt-in `-robots`
+  job).
+
+A `<sitemapindex>` is followed one level into its child sitemaps. Discovered
+URLs are scope-checked, de-duplicated and seeded at depth 0, so their own links
+are then followed up to `-depth`. Hard caps bound the fan-out (5000 URLs, 50
+child sitemaps, 10 MiB per document). Off by default: it makes extra requests
+and can widen a crawl considerably.
+
+```sh
+cobweb -depth 2 -sitemap https://lab.example
+```
 
 ## Why by hand — not CeWL, not Colly
 
@@ -298,13 +334,19 @@ security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.6.0`. Implemented and tested: v1 (crawl, word/email
-extraction, output); the v1.1 additions — username derivation (`-u`/`-names`)
-and optional mutation (`-mutate`); optional `robots.txt` support (`-robots`);
-multi-word phrase extraction (`-phrases`/`-p`); and the common-words blocklist
-that is now the default wordlist behaviour (`-common` to override, `-exclude`
-to subtract a baseline, `-top` to cap). The earlier `-sort signal` TF-IDF ranker
+Early development, `v0.7.0`. Implemented and tested: v1 (crawl, word/email
+extraction, output); username derivation (`-u`/`-names`) and optional mutation
+(`-mutate`); optional `robots.txt` support (`-robots`); multi-word phrase
+extraction (`-phrases`/`-p`); and the common-words blocklist that is the default
+wordlist behaviour (`-common` to override, `-exclude` to subtract a baseline,
+`-top` to cap). `v0.7.0` widened harvesting — HTML comments and inline JSON/JS
+string literals, optional `sitemap.xml` seeding (`-sitemap`) — routed author/
+`-names` person names to usernames instead of the wordlist, and tightened phrase
+edges to drop function-word padding. The earlier `-sort signal` TF-IDF ranker
 was removed in `v0.6.0` in favour of the blocklist.
+
+Toward `1.0`: a decision on JavaScript-rendered (SPA) sites, which a static-HTML
+fetch cannot see, is the main open coverage gap.
 
 ## License
 
