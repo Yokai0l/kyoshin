@@ -452,6 +452,105 @@ func TestRunSignalHarvestsMetaKeywords(t *testing.T) {
 	}
 }
 
+// phraseSite serves a page where "Swift Sort" recurs (h1 + body) and the body
+// also contains an all-stopword adjacency ("contact us"). It drives the phrase
+// tests.
+func phraseSite() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body><h1>Swift Sort</h1>`+
+			`<p>The Swift Sort system. Contact us about Swift Sort.</p></body></html>`)
+	}
+}
+
+func TestRunPhrasesToFile(t *testing.T) {
+	srv := httptest.NewServer(phraseSite())
+	defer srv.Close()
+	dir := t.TempDir()
+	pFile := filepath.Join(dir, "phrases.txt")
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-lower", "-phrases", "2", "-p", pFile, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	data, err := os.ReadFile(pFile)
+	if err != nil {
+		t.Fatalf("read phrases file: %v", err)
+	}
+	ph := string(data)
+	// "swift sort" occurs 3 times (h1 + twice in the paragraph), so with the
+	// frequency sort it leads the file.
+	if !strings.HasPrefix(ph, "swift sort\n") {
+		t.Errorf("most frequent phrase should lead the phrases file; got:\n%s", ph)
+	}
+	// "contact us" is all-stopword and must be dropped.
+	if strings.Contains(ph, "contact us") {
+		t.Errorf("all-stopword phrase should be dropped; got:\n%s", ph)
+	}
+	// Phrases are a separate stream — never in the stdout wordlist.
+	if strings.Contains(out.String(), "swift sort") {
+		t.Errorf("phrase leaked into the stdout wordlist:\n%s", out.String())
+	}
+	if !strings.Contains(errb.String(), "phrases") {
+		t.Errorf("summary should mention phrases; got:\n%s", errb.String())
+	}
+}
+
+func TestRunPhrasesPreviewOnStderr(t *testing.T) {
+	srv := httptest.NewServer(phraseSite())
+	defer srv.Close()
+
+	// -phrases without -p: a top-N preview on stderr, never on stdout.
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-lower", "-phrases", "2", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	es := errb.String()
+	if !strings.Contains(es, "phrases (") || !strings.Contains(es, "swift sort") {
+		t.Errorf("stderr should preview phrases incl. \"swift sort\"; got:\n%s", es)
+	}
+	if strings.Contains(out.String(), "swift sort") {
+		t.Errorf("phrase leaked into stdout:\n%s", out.String())
+	}
+}
+
+func TestRunPFileImpliesPhrases(t *testing.T) {
+	srv := httptest.NewServer(phraseSite())
+	defer srv.Close()
+	dir := t.TempDir()
+	pFile := filepath.Join(dir, "phrases.txt")
+
+	// -p without -phrases defaults the group size to 2.
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-lower", "-p", pFile, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	data, err := os.ReadFile(pFile)
+	if err != nil {
+		t.Fatalf("read phrases file: %v", err)
+	}
+	if !strings.Contains(string(data), "swift sort") {
+		t.Errorf("-p alone should produce bigrams; got:\n%s", string(data))
+	}
+}
+
+func TestRunRejectsPhrases1(t *testing.T) {
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", "-phrases", "1", "http://example.com"}, &out, &errb)
+	if code != 2 {
+		t.Errorf("-phrases 1: exit = %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), ">= 2") {
+		t.Errorf("error should explain the >= 2 requirement; got:\n%s", errb.String())
+	}
+}
+
 func TestRunRespectsRobotsFlag(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/robots.txt" {

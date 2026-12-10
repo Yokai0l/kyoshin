@@ -99,6 +99,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		uFile = fs.String("u", "", "write candidate usernames (from email local-parts and -names) to this file")
 		names = fs.String("names", "", "comma-separated real names to expand into usernames (first.last, flast, f.last, firstl)")
 
+		phrasesN = fs.Int("phrases", 0, "also extract N-word phrases (n-grams); N must be >= 2; 0 = off")
+		pFile    = fs.String("p", "", "write extracted phrases to this file (otherwise a top-20 preview on stderr); implies -phrases 2")
+
 		mutateOn = fs.Bool("mutate", false, "expand the wordlist with simple mutations (years, leetspeak, capitalization, !/123 suffixes)")
 		yearsArg = fs.String("years", "", "when mutating, years to append: range \"2019-2026\" or list \"2023,2024\" (default: the last 10 years)")
 	)
@@ -146,6 +149,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: reading -exclude file: %v\n", err)
 			return 2
 		}
+	}
+
+	// Resolve the phrase group size: -p implies -phrases 2, and N == 1 is a
+	// misuse (that is just the wordlist).
+	phraseN := *phrasesN
+	if phraseN == 0 && *pFile != "" {
+		phraseN = 2
+	}
+	if phraseN == 1 {
+		fmt.Fprint(stderr, "error: -phrases must be >= 2 (1-word \"phrases\" are just the wordlist)\n")
+		return 2
 	}
 
 	// Validate -years up front (before crawling) so a typo fails fast. The
@@ -217,11 +231,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	opts := extract.Options{Min: *minLen, Max: *maxLen, Lower: *lower, WithNumbers: *withNumbers}
 	counter := extract.NewCounter(opts)
 	emails := extract.NewEmailSet()
+	var phrases *extract.PhraseCounter
+	if phraseN >= 2 {
+		phrases = extract.NewPhraseCounter(extract.PhraseOptions{N: phraseN, Lower: *lower}, phraseKeep)
+	}
 	for i := range result.Pages {
 		counter.Add(result.Pages[i].Text)
 		emails.AddText(result.Pages[i].Text)
 		for _, m := range result.Pages[i].Mailtos {
 			emails.AddMailto(m)
+		}
+		if phrases != nil {
+			phrases.Add(result.Pages[i].Text)
 		}
 	}
 	counts := counter.Counts()
@@ -320,6 +341,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// Phrases (opt-in): multi-word terms, frequency-ordered, to the -p file or a
+	// top-20 stderr preview. Like emails/usernames, never to the stdout wordlist.
+	var phraseCount int
+	if phrases != nil {
+		pc := phrases.Counts()
+		phraseCount = len(pc)
+		if *pFile != "" {
+			f, ferr := os.Create(*pFile)
+			if ferr != nil {
+				fmt.Fprintf(stderr, "error: creating -p file: %v\n", ferr)
+				return 1
+			}
+			defer func() { _ = f.Close() }()
+			if _, perr := output.WriteWordlist(f, pc, output.WordlistOptions{Sort: output.SortFreq}); perr != nil {
+				fmt.Fprintf(stderr, "error: writing phrases: %v\n", perr)
+				return 1
+			}
+		} else if phraseCount > 0 {
+			previewPhrases(stderr, pc, 20)
+		}
+	}
+
 	status := "done"
 	if result.Stopped {
 		status = "interrupted"
@@ -327,6 +370,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	extra := ""
 	if *uFile != "" || *names != "" {
 		extra += fmt.Sprintf(", %d usernames", usernameCount)
+	}
+	if phrases != nil {
+		extra += fmt.Sprintf(", %d phrases", phraseCount)
 	}
 	var notes []string
 	if sortMode == output.SortSignal {
@@ -355,6 +401,49 @@ func previewList(w io.Writer, label string, items []string) {
 	fmt.Fprintf(w, "%s (%d):\n", label, len(sorted))
 	for _, s := range sorted {
 		fmt.Fprintf(w, "  %s\n", s)
+	}
+}
+
+// phraseKeep drops phrases made entirely of stopwords ("of the", "to the"),
+// which are useless as password material; a group with at least one content
+// word is kept. It is the keep predicate handed to extract.NewPhraseCounter.
+func phraseKeep(words []string) bool {
+	for _, w := range words {
+		if !score.IsStopword(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// previewPhrases prints the most frequent phrases to w (at most limit), highest
+// count first, for the stderr preview shown when no -p file is given.
+func previewPhrases(w io.Writer, counts map[string]int, limit int) {
+	type pc struct {
+		phrase string
+		n      int
+	}
+	items := make([]pc, 0, len(counts))
+	for p, n := range counts {
+		items = append(items, pc{p, n})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].n != items[j].n {
+			return items[i].n > items[j].n
+		}
+		return items[i].phrase < items[j].phrase
+	})
+	shown := len(items)
+	if limit > 0 && shown > limit {
+		shown = limit
+	}
+	if shown < len(items) {
+		fmt.Fprintf(w, "phrases (%d, top %d):\n", len(items), shown)
+	} else {
+		fmt.Fprintf(w, "phrases (%d):\n", len(items))
+	}
+	for i := 0; i < shown; i++ {
+		fmt.Fprintf(w, "  %d  %s\n", items[i].n, items[i].phrase)
 	}
 }
 
