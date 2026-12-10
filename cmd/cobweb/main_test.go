@@ -317,7 +317,7 @@ func TestRunSignalRanksDistinctiveAndDropsStopwords(t *testing.T) {
 	// palletizer (distinctive, repeated on one page) ranks first; gizmo
 	// (distinctive, one page) next; widget — on *every* page — is site-wide
 	// boilerplate and sinks to the bottom despite its higher raw frequency.
-	if !(pi < gi && gi < wi) {
+	if pi >= gi || gi >= wi {
 		t.Errorf("ranking order wrong: palletizer=%d gizmo=%d widget=%d\n%s", pi, gi, wi, got)
 	}
 	if !strings.Contains(errb.String(), "signal-ranked") {
