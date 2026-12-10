@@ -21,6 +21,10 @@ const (
 	SortFreq SortMode = iota
 	// SortAlpha orders alphabetically.
 	SortAlpha
+	// SortSignal orders by distinctiveness (see internal/score). WriteWordlist
+	// cannot compute it from a bare frequency map, so callers using this mode
+	// rank with internal/score and write the result with WriteRanked.
+	SortSignal
 )
 
 func (m SortMode) String() string {
@@ -29,6 +33,8 @@ func (m SortMode) String() string {
 		return "freq"
 	case SortAlpha:
 		return "alpha"
+	case SortSignal:
+		return "signal"
 	default:
 		return "unknown"
 	}
@@ -41,19 +47,25 @@ func ParseSortMode(s string) (SortMode, error) {
 		return SortFreq, nil
 	case "alpha", "alphabetical":
 		return SortAlpha, nil
+	case "signal", "smart":
+		return SortSignal, nil
 	default:
-		return SortFreq, fmt.Errorf("unknown sort %q (want \"freq\" or \"alpha\")", s)
+		return SortFreq, fmt.Errorf("unknown sort %q (want \"freq\", \"alpha\" or \"signal\")", s)
 	}
 }
 
-// WordlistOptions controls how WriteWordlist renders the words.
+// WordlistOptions controls how the wordlist is rendered and filtered.
 type WordlistOptions struct {
-	Sort  SortMode
-	Count bool // prefix each line with the word's frequency ("12 word")
+	Sort    SortMode
+	Count   bool            // prefix each line with the word's frequency ("12 word")
+	Exclude map[string]bool // drop words whose lowercase form is a key (e.g. a baseline list); nil means none
+	Limit   int             // keep at most this many words after ordering and exclusion; 0 means all
 }
 
-// WriteWordlist writes counts to w, one word per line, ordered per opts. With
-// opts.Count each line is "<freq> <word>" (for inspection, not for piping).
+// WriteWordlist writes counts to w, one word per line, ordered per opts.Sort
+// (freq or alpha), after dropping excluded words and capping to opts.Limit.
+// With opts.Count each line is "<freq> <word>" (for inspection, not piping).
+// SortSignal is not handled here — rank with internal/score and use WriteRanked.
 func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) error {
 	type wordCount struct {
 		word string
@@ -69,14 +81,39 @@ func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) err
 		}
 		return items[i].word < items[j].word // alphabetical (and freq tiebreak)
 	})
+	words := make([]string, len(items))
+	for i, it := range items {
+		words[i] = it.word
+	}
+	return writeWords(w, words, counts, opts)
+}
 
+// WriteRanked writes words to w in the given order (as produced by a ranker),
+// applying the same exclusion, limit and count-prefix rules as WriteWordlist.
+// counts supplies the frequency shown with opts.Count.
+func WriteRanked(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) error {
+	return writeWords(w, words, counts, opts)
+}
+
+// writeWords writes the already-ordered words to w, skipping any whose lowercase
+// form is in opts.Exclude, stopping once opts.Limit words have been written
+// (0 = no limit), and prefixing the frequency from counts when opts.Count.
+func writeWords(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) error {
 	bw := bufio.NewWriter(w)
-	for _, it := range items {
+	written := 0
+	for _, word := range words {
+		if opts.Exclude != nil && opts.Exclude[strings.ToLower(word)] {
+			continue
+		}
+		if opts.Limit > 0 && written >= opts.Limit {
+			break
+		}
+		written++
 		var err error
 		if opts.Count {
-			_, err = fmt.Fprintf(bw, "%d %s\n", it.n, it.word)
+			_, err = fmt.Fprintf(bw, "%d %s\n", counts[word], word)
 		} else {
-			_, err = fmt.Fprintln(bw, it.word)
+			_, err = fmt.Fprintln(bw, word)
 		}
 		if err != nil {
 			return err

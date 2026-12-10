@@ -262,6 +262,141 @@ func TestRunPreviewsUsernamesOnStderr(t *testing.T) {
 	}
 }
 
+// signalSite serves three pages where "widget" is boilerplate (on every page)
+// while "palletizer" and "gizmo" are concentrated on one. "contact" is a
+// built-in stopword. It drives the -sort signal tests.
+func signalSite() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/":
+			io.WriteString(w, `<html><body>widget widget contact `+
+				`<a href="/a">a</a> <a href="/b">b</a></body></html>`)
+		case "/a":
+			io.WriteString(w, `<html><body>widget palletizer palletizer palletizer</body></html>`)
+		case "/b":
+			io.WriteString(w, `<html><body>widget gizmo</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+}
+
+func wordLines(s string) []string {
+	return strings.Split(strings.TrimSpace(s), "\n")
+}
+
+func lineIndex(lines []string, w string) int {
+	for i, l := range lines {
+		if strings.Fields(l)[0] == w {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestRunSignalRanksDistinctiveAndDropsStopwords(t *testing.T) {
+	srv := httptest.NewServer(signalSite())
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "1", "-sort", "signal", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	got := out.String()
+	// "contact" is a built-in stopword and must be dropped by signal ranking.
+	if strings.Contains(got, "contact") {
+		t.Errorf("signal mode should drop the stopword \"contact\"; got:\n%s", got)
+	}
+	lines := wordLines(got)
+	pi, wi, gi := lineIndex(lines, "palletizer"), lineIndex(lines, "widget"), lineIndex(lines, "gizmo")
+	if pi < 0 || wi < 0 || gi < 0 {
+		t.Fatalf("expected palletizer, widget and gizmo in output; got:\n%s", got)
+	}
+	// Distinctive-but-less-frequent beats site-wide boilerplate: palletizer (one
+	// page, repeated) outranks widget (every page), which outranks lone gizmo.
+	if !(pi < wi && wi < gi) {
+		t.Errorf("ranking order wrong: palletizer=%d widget=%d gizmo=%d\n%s", pi, wi, gi, got)
+	}
+	if !strings.Contains(errb.String(), "signal-ranked") {
+		t.Errorf("summary should note signal-ranked; got:\n%s", errb.String())
+	}
+}
+
+func TestRunExcludeSubtractsBaseline(t *testing.T) {
+	srv := httptest.NewServer(signalSite())
+	defer srv.Close()
+
+	dir := t.TempDir()
+	baseline := filepath.Join(dir, "baseline.txt")
+	if err := os.WriteFile(baseline, []byte("WIDGET\ngizmo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "1", "-sort", "signal", "-exclude", baseline, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	got := out.String()
+	// Case-insensitive: "WIDGET" in the baseline removes "widget".
+	if strings.Contains(got, "widget") || strings.Contains(got, "gizmo") {
+		t.Errorf("excluded words leaked into output:\n%s", got)
+	}
+	if !strings.Contains(got, "palletizer") {
+		t.Errorf("non-excluded word palletizer should survive:\n%s", got)
+	}
+	if !strings.Contains(errb.String(), "excluded baseline") {
+		t.Errorf("summary should note the baseline; got:\n%s", errb.String())
+	}
+}
+
+func TestRunTopLimitsSignalOutput(t *testing.T) {
+	srv := httptest.NewServer(signalSite())
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "1", "-sort", "signal", "-top", "1", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	if got := strings.TrimSpace(out.String()); got != "palletizer" {
+		t.Errorf("-top 1 should keep only the top-ranked word; got:\n%s", got)
+	}
+}
+
+func TestRunSignalMutateCuratesThenMutates(t *testing.T) {
+	srv := httptest.NewServer(signalSite())
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "1", "-sort", "signal", "-top", "1", "-mutate", "-years", "2024", srv.URL},
+		&out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	got := out.String()
+	lines := wordLines(got)
+	// Only the single curated survivor (palletizer) is mutated — its base comes
+	// first, followed by its variants.
+	if lines[0] != "palletizer" {
+		t.Errorf("curated base should lead the mutated output; got first line %q\n%s", lines[0], got)
+	}
+	for _, want := range []string{"palletizer", "Palletizer", "palletizer2024", "palletizer!", "palletizer123"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("mutated output missing %q; got:\n%s", want, got)
+		}
+	}
+	// Words that did not survive curation must not be mutated (or present).
+	if strings.Contains(got, "widget") || strings.Contains(got, "gizmo") {
+		t.Errorf("curate-then-mutate leaked a non-survivor:\n%s", got)
+	}
+}
+
 func TestRunRespectsRobotsFlag(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/robots.txt" {

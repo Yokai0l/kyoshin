@@ -8,12 +8,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -24,9 +26,10 @@ import (
 	"github.com/Yokai0l/cobweb/internal/extract"
 	"github.com/Yokai0l/cobweb/internal/mutate"
 	"github.com/Yokai0l/cobweb/internal/output"
+	"github.com/Yokai0l/cobweb/internal/score"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -87,8 +90,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 		wFile   = fs.String("w", "", "write the wordlist to this file instead of stdout")
 		eFile   = fs.String("e", "", "write collected emails to this file")
-		sortStr = fs.String("sort", "freq", "wordlist order: freq | alpha")
+		sortStr = fs.String("sort", "freq", "wordlist order: freq | alpha | signal (signal = distinctiveness ranking, drops stopwords)")
 		count   = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
+
+		excludeFile = fs.String("exclude", "", "subtract words in this file (e.g. rockyou.txt) from the wordlist; matched case-insensitively")
+		top         = fs.Int("top", 0, "keep at most N words after ordering and exclusion (0 = all); most useful with -sort signal")
 
 		uFile = fs.String("u", "", "write candidate usernames (from email local-parts and -names) to this file")
 		names = fs.String("names", "", "comma-separated real names to expand into usernames (first.last, flast, f.last, firstl)")
@@ -130,6 +136,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
+	}
+
+	// Load the -exclude baseline up front so a bad path fails before crawling.
+	var excludeSet map[string]bool
+	if *excludeFile != "" {
+		excludeSet, err = loadExcludeSet(*excludeFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: reading -exclude file: %v\n", err)
+			return 2
+		}
 	}
 
 	// Validate -years up front (before crawling) so a typo fails fast. The
@@ -211,14 +227,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	counts := counter.Counts()
 	found := emails.Emails()
 
-	// Optional mutation expands the wordlist: each base word keeps its frequency
-	// and its variants inherit it (see internal/mutate).
-	if *mutateOn {
-		counts = mutate.Expand(counts, mutateOpts)
-	}
-
 	// Wordlist: stdout by default, or the -w file. internal/output owns the
-	// ordering (-sort) and the optional -count prefix.
+	// ordering (-sort), the exclusion/limit filters and the optional -count
+	// prefix.
 	wordlistW := stdout
 	if *wFile != "" {
 		f, ferr := os.Create(*wFile)
@@ -229,7 +240,36 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		defer func() { _ = f.Close() }()
 		wordlistW = f
 	}
-	if werr := output.WriteWordlist(wordlistW, counts, output.WordlistOptions{Sort: sortMode, Count: *count}); werr != nil {
+
+	// Two orderings. freq/alpha is the original behavior: a frequency map,
+	// optionally mutation-expanded, filtered by -exclude/-top at write time.
+	// signal is the "smart" path: rank by distinctiveness (stopwords dropped,
+	// TF-IDF across pages), then curate — drop excluded words and cap to -top —
+	// and only then mutate the survivors, so mutation never multiplies garbage.
+	var wordlistLen int
+	var werr error
+	if sortMode == output.SortSignal {
+		ranker := score.NewRanker()
+		for i := range result.Pages {
+			ranker.AddDocument(extract.Filter(result.Pages[i].Text, opts), signalTokens(&result.Pages[i], opts))
+		}
+		words, rankCounts := curate(ranker.Rank(), excludeSet, *top)
+		wordlistLen = len(words)
+		if *mutateOn {
+			words, rankCounts = expandOrdered(words, rankCounts, mutateOpts)
+			wordlistLen = len(words)
+		}
+		werr = output.WriteRanked(wordlistW, words, rankCounts, output.WordlistOptions{Count: *count})
+	} else {
+		if *mutateOn {
+			counts = mutate.Expand(counts, mutateOpts)
+		}
+		wordlistLen = len(counts)
+		werr = output.WriteWordlist(wordlistW, counts, output.WordlistOptions{
+			Sort: sortMode, Count: *count, Exclude: excludeSet, Limit: *top,
+		})
+	}
+	if werr != nil {
 		fmt.Fprintf(stderr, "error: writing wordlist: %v\n", werr)
 		return 1
 	}
@@ -291,11 +331,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *uFile != "" || *names != "" {
 		extra += fmt.Sprintf(", %d usernames", usernameCount)
 	}
+	var notes []string
+	if sortMode == output.SortSignal {
+		notes = append(notes, "signal-ranked")
+	}
+	if excludeSet != nil {
+		notes = append(notes, "excluded baseline")
+	}
 	if *mutateOn {
-		extra += " (mutated)"
+		notes = append(notes, "mutated")
+	}
+	if len(notes) > 0 {
+		extra += " (" + strings.Join(notes, ", ") + ")"
 	}
 	fmt.Fprintf(stderr, "%s: crawled %d pages, %d words, %d emails%s in %s\n",
-		status, len(result.Pages), len(counts), len(found), extra, elapsed)
+		status, len(result.Pages), wordlistLen, len(found), extra, elapsed)
 	return 0
 }
 
@@ -309,4 +359,79 @@ func previewList(w io.Writer, label string, items []string) {
 	for _, s := range sorted {
 		fmt.Fprintf(w, "  %s\n", s)
 	}
+}
+
+// loadExcludeSet reads a baseline wordlist file (e.g. rockyou) into a set of
+// lowercased words for -exclude. It streams the file so a large list does not
+// cost roughly twice its size in memory; blank lines are ignored.
+func loadExcludeSet(path string) (map[string]bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	set := make(map[string]bool)
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		if w := strings.ToLower(strings.TrimSpace(sc.Text())); w != "" {
+			set[w] = true
+		}
+	}
+	return set, sc.Err()
+}
+
+// curate turns a distinctiveness ranking into an ordered word list plus a
+// word->count map, dropping any word whose lowercase form is in exclude and
+// keeping at most top words (0 = all). The ranking order is preserved.
+func curate(ranked []score.Scored, exclude map[string]bool, top int) ([]string, map[string]int) {
+	words := make([]string, 0, len(ranked))
+	counts := make(map[string]int, len(ranked))
+	for _, s := range ranked {
+		if exclude != nil && exclude[strings.ToLower(s.Word)] {
+			continue
+		}
+		words = append(words, s.Word)
+		counts[s.Word] = s.Count
+		if top > 0 && len(words) >= top {
+			break
+		}
+	}
+	return words, counts
+}
+
+// expandOrdered applies -mutate to an ordered, curated word list: each base
+// word is immediately followed by its variants, so the base ranking is
+// preserved and mutation acts only on words that survived curation. Output is
+// de-duplicated globally; a variant inherits the highest count among the bases
+// that produced it, mirroring mutate.Expand.
+func expandOrdered(words []string, counts map[string]int, opts mutate.Options) ([]string, map[string]int) {
+	out := make([]string, 0, len(words)*2)
+	outCounts := make(map[string]int, len(words)*2)
+	seen := make(map[string]struct{}, len(words)*2)
+	for _, w := range words {
+		n := counts[w]
+		for _, v := range mutate.Variants(w, opts) {
+			if _, ok := seen[v]; !ok {
+				seen[v] = struct{}{}
+				out = append(out, v)
+			}
+			if n > outCounts[v] {
+				outCounts[v] = n
+			}
+		}
+	}
+	return out, outCounts
+}
+
+// signalTokens returns the high-signal tokens for a page. For now that is the
+// words in its URL path, which often carry product and section names
+// (/products/swiftsort -> "swiftsort"); internal/score boosts these in the
+// ranking. Title, meta and heading extraction is added in a later stage.
+func signalTokens(p *crawl.Page, opts extract.Options) []string {
+	u, err := url.Parse(p.URL)
+	if err != nil {
+		return nil
+	}
+	return extract.Filter(strings.ReplaceAll(u.Path, "/", " "), opts)
 }

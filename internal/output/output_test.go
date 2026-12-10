@@ -75,6 +75,57 @@ func TestWriteWordlistEmpty(t *testing.T) {
 	}
 }
 
+func TestParseSortModeSignal(t *testing.T) {
+	for _, in := range []string{"signal", "SIGNAL", "smart"} {
+		got, err := ParseSortMode(in)
+		if err != nil || got != SortSignal {
+			t.Errorf("ParseSortMode(%q) = %v, %v; want SortSignal, nil", in, got, err)
+		}
+	}
+}
+
+func TestWriteWordlistExclude(t *testing.T) {
+	counts := map[string]int{"alpha": 3, "beta": 2, "gamma": 1}
+	// Exclusion is case-insensitive: "BETA" drops "beta".
+	opts := WordlistOptions{Sort: SortFreq, Exclude: map[string]bool{"beta": true}}
+	if got, want := render(t, counts, opts), "alpha\ngamma\n"; got != want {
+		t.Errorf("exclude = %q, want %q", got, want)
+	}
+}
+
+func TestWriteWordlistLimit(t *testing.T) {
+	counts := map[string]int{"alpha": 4, "beta": 3, "gamma": 2, "delta": 1}
+	opts := WordlistOptions{Sort: SortFreq, Limit: 2}
+	if got, want := render(t, counts, opts), "alpha\nbeta\n"; got != want {
+		t.Errorf("limit = %q, want %q", got, want)
+	}
+}
+
+func TestWriteWordlistLimitAfterExclude(t *testing.T) {
+	// The limit counts words kept after exclusion, not before: excluding the
+	// top word must not cost a slot, so two words still come through.
+	counts := map[string]int{"alpha": 4, "beta": 3, "gamma": 2}
+	opts := WordlistOptions{Sort: SortFreq, Exclude: map[string]bool{"alpha": true}, Limit: 2}
+	if got, want := render(t, counts, opts), "beta\ngamma\n"; got != want {
+		t.Errorf("limit-after-exclude = %q, want %q", got, want)
+	}
+}
+
+func TestWriteRankedPreservesOrder(t *testing.T) {
+	// WriteRanked must not re-sort: it writes the words as given, applies the
+	// count prefix, and honours exclude/limit.
+	words := []string{"zulu", "alpha", "mike"}
+	counts := map[string]int{"zulu": 1, "alpha": 9, "mike": 5}
+	var b strings.Builder
+	opts := WordlistOptions{Count: true, Exclude: map[string]bool{"mike": true}}
+	if err := WriteRanked(&b, words, counts, opts); err != nil {
+		t.Fatalf("WriteRanked: %v", err)
+	}
+	if got, want := b.String(), "1 zulu\n9 alpha\n"; got != want {
+		t.Errorf("ranked = %q, want %q", got, want)
+	}
+}
+
 func TestWriteEmailsSorted(t *testing.T) {
 	var b strings.Builder
 	if err := WriteEmails(&b, []string{"zed@x.test", "amy@x.test", "bob@x.test"}); err != nil {
