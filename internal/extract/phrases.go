@@ -44,8 +44,11 @@ func NewPhraseCounter(opts PhraseOptions, keep func(words []string) bool) *Phras
 }
 
 // Add extracts phrases from text and folds them into the count. Words are
-// tokenized exactly as for the wordlist (Tokenize), optionally lower-cased, then
-// grouped into every window of N consecutive words within each text run.
+// split with the shared Tokenize (optionally lower-cased), then grouped into
+// every window of N consecutive words within each text run. Unlike the
+// single-word wordlist, phrases deliberately skip the -min/-max/-with-numbers
+// Filter: a phrase like "launch 2024" is prime seed material, so digits and
+// short tokens are kept inside a group.
 func (c *PhraseCounter) Add(text string) {
 	if c.opts.N < 2 {
 		return
@@ -58,7 +61,9 @@ func (c *PhraseCounter) Add(text string) {
 			}
 		}
 		for i := 0; i+c.opts.N <= len(toks); i++ {
-			group := toks[i : i+c.opts.N]
+			// Three-index slice caps the window at N so an appending keep
+			// predicate can't scribble into the shared toks backing array.
+			group := toks[i : i+c.opts.N : i+c.opts.N]
 			if c.keep != nil && !c.keep(group) {
 				continue
 			}

@@ -546,3 +546,18 @@ context → options → choice → why.
   `-phrases 2`; `-phrases 1` is rejected as a misuse (that is the wordlist).
   Built in two focused commits (extract package; CLI/output wiring), each with
   tests and the full local gate green.
+
+### What the v0.5.0 review caught
+A two-reviewer adversarial pass (phrase logic; CLI wiring) found no wrong-output
+bugs or regressions, and three worthwhile hardening fixes:
+- The sliding window was a 2-index sub-slice (`toks[i:i+N]`), so it kept spare
+  capacity. A `keep` predicate that appended to its argument could scribble into
+  the shared token array and corrupt later windows. Made it a 3-index slice
+  (`toks[i:i+N:i+N]`) — appends now reallocate. Latent (the shipped predicate is
+  read-only) but `NewPhraseCounter` takes an arbitrary predicate, so it is fixed
+  and regression-tested with a deliberately append-happy predicate.
+- `-phrases` validation rejected only `1`; a negative (`-phrases -1`) fell
+  through to "off" with exit 0, contradicting the ">= 2" contract. Now any
+  non-zero value below 2 fails fast.
+- Corrected the `Add` doc comment: phrases use raw `Tokenize`, not the wordlist's
+  `Filter`, so they intentionally keep digits/short tokens ("launch 2024").

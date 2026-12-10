@@ -540,14 +540,17 @@ func TestRunPFileImpliesPhrases(t *testing.T) {
 	}
 }
 
-func TestRunRejectsPhrases1(t *testing.T) {
-	var out, errb strings.Builder
-	code := run(context.Background(), []string{"-depth", "0", "-phrases", "1", "http://example.com"}, &out, &errb)
-	if code != 2 {
-		t.Errorf("-phrases 1: exit = %d, want 2", code)
-	}
-	if !strings.Contains(errb.String(), ">= 2") {
-		t.Errorf("error should explain the >= 2 requirement; got:\n%s", errb.String())
+func TestRunRejectsPhrasesBelow2(t *testing.T) {
+	// 0 is "off"; 1 and negatives are a misuse and must fail fast.
+	for _, n := range []string{"1", "-1", "-5"} {
+		var out, errb strings.Builder
+		code := run(context.Background(), []string{"-depth", "0", "-phrases", n, "http://example.com"}, &out, &errb)
+		if code != 2 {
+			t.Errorf("-phrases %s: exit = %d, want 2", n, code)
+		}
+		if !strings.Contains(errb.String(), ">= 2") {
+			t.Errorf("-phrases %s: error should explain the >= 2 requirement; got:\n%s", n, errb.String())
+		}
 	}
 }
 

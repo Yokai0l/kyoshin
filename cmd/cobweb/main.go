@@ -151,13 +151,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// Resolve the phrase group size: -p implies -phrases 2, and N == 1 is a
-	// misuse (that is just the wordlist).
+	// Resolve the phrase group size: -p implies -phrases 2. 0 is off; any other
+	// value below 2 (1, or a negative) is a misuse (that is just the wordlist).
 	phraseN := *phrasesN
 	if phraseN == 0 && *pFile != "" {
 		phraseN = 2
 	}
-	if phraseN == 1 {
+	if phraseN != 0 && phraseN < 2 {
 		fmt.Fprint(stderr, "error: -phrases must be >= 2 (1-word \"phrases\" are just the wordlist)\n")
 		return 2
 	}

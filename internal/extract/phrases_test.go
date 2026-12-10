@@ -4,6 +4,26 @@ import "testing"
 
 func phraseSet(c *PhraseCounter) map[string]int { return c.Counts() }
 
+// A keep predicate that appends to its argument must not corrupt later windows:
+// the window is handed out as a capacity-capped slice, so an append reallocates
+// instead of writing into the shared token backing array.
+func TestPhrasesKeepPredicateCannotCorruptWindow(t *testing.T) {
+	c := NewPhraseCounter(PhraseOptions{N: 2}, func(words []string) bool {
+		_ = append(words, "SENTINEL") // hostile: tries to scribble past the window
+		return true
+	})
+	c.Add("alpha beta gamma delta")
+	got := phraseSet(c)
+	for _, want := range []string{"alpha beta", "beta gamma", "gamma delta"} {
+		if got[want] != 1 {
+			t.Errorf("phrase %q count = %d, want 1; append-happy predicate corrupted windows: %v", want, got[want], got)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("got %d distinct phrases, want 3: %v", len(got), got)
+	}
+}
+
 func TestPhrasesBigrams(t *testing.T) {
 	c := NewPhraseCounter(PhraseOptions{N: 2}, nil)
 	c.Add("swift sort gantry")
