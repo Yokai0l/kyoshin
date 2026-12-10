@@ -74,16 +74,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	var (
-		depth    = fs.Int("depth", 2, "max link hops from the start URL")
-		pages    = fs.Int("pages", 0, "max pages to fetch (0 = unlimited)")
-		workers  = fs.Int("workers", 10, "number of concurrent fetchers")
-		delay    = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
-		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
-		ua       = fs.String("ua", "cobweb/0.6", "User-Agent header")
-		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
-		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
-		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
-		robotsOn = fs.Bool("robots", false, "respect each host's robots.txt (off by default; robots.txt is advisory, not an access control)")
+		depth     = fs.Int("depth", 2, "max link hops from the start URL")
+		pages     = fs.Int("pages", 0, "max pages to fetch (0 = unlimited)")
+		workers   = fs.Int("workers", 10, "number of concurrent fetchers")
+		delay     = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
+		timeout   = fs.Duration("timeout", 10*time.Second, "per-request timeout")
+		ua        = fs.String("ua", "cobweb/0.6", "User-Agent header")
+		scopeStr  = fs.String("scope", "domain", "crawl scope: domain | subdomains")
+		proxy     = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
+		insecure  = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
+		robotsOn  = fs.Bool("robots", false, "respect each host's robots.txt (off by default; robots.txt is advisory, not an access control)")
+		sitemapOn = fs.Bool("sitemap", false, "also seed the crawl from the host's sitemap.xml and robots.txt Sitemap: directives (off by default)")
 
 		minLen      = fs.Int("min", 3, "minimum word length (shorter words are dropped)")
 		maxLen      = fs.Int("max", 0, "maximum word length (0 = no maximum)")
@@ -221,6 +222,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Proxy:         *proxy,
 		Insecure:      *insecure,
 		RespectRobots: *robotsOn,
+		Sitemap:       *sitemapOn,
 		Logf: func(format string, a ...any) {
 			fmt.Fprintf(stderr, format+"\n", a...)
 		},
@@ -235,11 +237,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *insecure {
 		fmt.Fprint(stderr, "warning: TLS certificate verification disabled (-insecure)\n")
 	}
-	robotsNote := ""
+	crawlNote := ""
 	if *robotsOn {
-		robotsNote = " robots=on"
+		crawlNote += " robots=on"
 	}
-	fmt.Fprintf(stderr, "crawling %s (scope=%s depth=%d workers=%d%s)\n", startURL, mode, *depth, *workers, robotsNote)
+	if *sitemapOn {
+		crawlNote += " sitemap=on"
+	}
+	fmt.Fprintf(stderr, "crawling %s (scope=%s depth=%d workers=%d%s)\n", startURL, mode, *depth, *workers, crawlNote)
 
 	started := time.Now()
 	result, err := c.Run(ctx)

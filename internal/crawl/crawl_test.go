@@ -151,6 +151,68 @@ func TestCrawlMaxPages(t *testing.T) {
 	}
 }
 
+// TestCrawlSitemapSeedsOrphanPages checks that with cfg.Sitemap the crawler
+// reaches pages listed in /sitemap.xml and in a robots.txt Sitemap: directive
+// that are NOT linked from the seed page, ignores an out-of-scope <loc>, and
+// leaves those pages unreached when the option is off (the default).
+func TestCrawlSitemapSeedsOrphanPages(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host // httptest.NewServer is plain HTTP
+		switch r.URL.Path {
+		case "/robots.txt":
+			// A Sitemap: directive pointing at a second sitemap document.
+			fmt.Fprintf(w, "User-agent: *\nSitemap: %s/sitemap-extra.xml\n", base)
+		case "/sitemap.xml":
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>%[1]s/orphan-a</loc></url>
+  <url><loc>%[1]s/orphan-b</loc></url>
+  <url><loc>http://external.invalid/evil</loc></url>
+</urlset>`, base)
+		case "/sitemap-extra.xml":
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?>
+<urlset><url><loc>%s/orphan-c</loc></url></urlset>`, base)
+		default:
+			// The seed page links to nothing; orphans are reachable only via sitemap.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><body>home, no links here</body></html>`)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	has := func(urls []string, suffix string) bool {
+		for _, u := range urls {
+			if strings.HasSuffix(u, suffix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// sitemap on: orphans from both /sitemap.xml and the robots.txt directive are
+	// crawled; the out-of-scope loc is ignored.
+	on := runCrawl(t, Config{StartURL: srv.URL, Depth: 1, Workers: 4, Scope: ScopeDomain, Sitemap: true})
+	for _, suffix := range []string{"/orphan-a", "/orphan-b", "/orphan-c"} {
+		if !has(on.URLs(), suffix) {
+			t.Errorf("sitemap on: %s should be crawled; got %v", suffix, on.URLs())
+		}
+	}
+	for _, u := range on.URLs() {
+		if strings.Contains(u, "external.invalid") {
+			t.Errorf("sitemap on: out-of-scope loc was crawled: %q", u)
+		}
+	}
+
+	// sitemap off (default): only the seed page (and its links, here none) crawl.
+	off := runCrawl(t, Config{StartURL: srv.URL, Depth: 1, Workers: 4, Scope: ScopeDomain})
+	if has(off.URLs(), "/orphan-a") || has(off.URLs(), "/orphan-c") {
+		t.Errorf("sitemap off: orphan pages should not be crawled; got %v", off.URLs())
+	}
+}
+
 // TestCrawlCancellationReturnsPartial checks that cancelling the context mid
 // crawl (what Ctrl-C does) returns promptly with Stopped set and the pages
 // already collected, rather than hanging or discarding work.

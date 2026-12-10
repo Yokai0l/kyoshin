@@ -57,6 +57,12 @@ type Config struct {
 	// paths. See internal/robots.
 	RespectRobots bool
 
+	// Sitemap, when set, seeds the crawl from the start host's sitemap(s) — the
+	// conventional /sitemap.xml and any Sitemap: directives in robots.txt — so
+	// orphan and deep pages not linked from the seed page are reached. Off by
+	// default: it makes extra requests and can widen a crawl. See sitemap.go.
+	Sitemap bool
+
 	// Logf, if non-nil, receives one-line progress/diagnostic messages such as
 	// fetch errors. It lets cmd print to stderr while keeping the crawler silent
 	// in tests.
@@ -230,6 +236,23 @@ func (c *Crawler) Run(ctx context.Context) (*Result, error) {
 	// Seed. Mark visited on enqueue so a URL can never be queued twice.
 	visited[c.start] = true
 	frontier = append(frontier, item{url: c.start, depth: 0})
+
+	// Optional extra seeds from the host's sitemap(s). These enter at depth 0,
+	// so their own links are followed up to cfg.Depth like the start page's.
+	if c.cfg.Sitemap {
+		added := 0
+		for _, u := range c.sitemapSeeds(ctx) {
+			if visited[u] {
+				continue
+			}
+			visited[u] = true
+			frontier = append(frontier, item{url: u, depth: 0})
+			added++
+		}
+		if added > 0 {
+			c.logf("sitemap: seeded %d extra URL(s)", added)
+		}
+	}
 
 	dispatched := 0
 	inFlight := 0
