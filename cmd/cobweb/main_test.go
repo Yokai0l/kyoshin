@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -61,14 +60,29 @@ func TestRunRejectsBadScope(t *testing.T) {
 	}
 }
 
+func wordLines(s string) []string {
+	return strings.Split(strings.TrimSpace(s), "\n")
+}
+
+func lineIndex(lines []string, w string) int {
+	for i, l := range lines {
+		if f := strings.Fields(l); len(f) > 0 && f[len(f)-1] == w {
+			return i
+		}
+	}
+	return -1
+}
+
 func TestRunCrawlsAndExtractsWords(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
 		case "/":
-			io.WriteString(w, `<html><body><h1>Alpha Bravo</h1><a href="/a">link</a></body></html>`)
+			// "home" is a common/stopword (must be dropped), the rest are coined.
+			io.WriteString(w, `<html><body>swiftsort swiftsort palletizer `+
+				`<a href="/a">home</a></body></html>`)
 		case "/a":
-			io.WriteString(w, `<html><body>Charlie Delta Hi</body></html>`)
+			io.WriteString(w, `<html><body>zephyr conveyor hi</body></html>`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -77,25 +91,28 @@ func TestRunCrawlsAndExtractsWords(t *testing.T) {
 	defer srv.Close()
 
 	var out, errb strings.Builder
-	code := run(context.Background(), []string{"-depth", "1", "-min", "3", "-sort", "alpha", srv.URL}, &out, &errb)
+	code := run(context.Background(), []string{"-depth", "1", "-min", "3", srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 
 	got := out.String()
-	for _, want := range []string{"Alpha", "Bravo", "Charlie", "Delta", "link"} {
+	for _, want := range []string{"swiftsort", "palletizer", "zephyr", "conveyor"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("wordlist missing %q; got:\n%s", want, got)
 		}
 	}
-	// "Hi" is two characters, below -min 3, so it must be filtered out.
-	if strings.Contains(got, "Hi") {
-		t.Errorf("wordlist should not contain the 2-letter word \"Hi\"; got:\n%s", got)
+	// "home" is generic and must be dropped by the blocklist, even as anchor text.
+	if strings.Contains(got, "home") {
+		t.Errorf("blocklist should drop the common word \"home\"; got:\n%s", got)
 	}
-	// Output is one word per line, alphabetically sorted.
-	lines := strings.Fields(got)
-	if !sort.StringsAreSorted(lines) {
-		t.Errorf("wordlist is not alphabetically sorted: %v", lines)
+	// "hi" is two characters, below -min 3, so it must be filtered out.
+	if strings.Contains(got, "hi") {
+		t.Errorf("wordlist should not contain the 2-letter word \"hi\"; got:\n%s", got)
+	}
+	// Ordered by frequency: swiftsort (2) leads.
+	if lines := wordLines(got); lines[0] != "swiftsort" {
+		t.Errorf("most frequent word should lead; got first line %q\n%s", lines[0], got)
 	}
 }
 
@@ -124,7 +141,8 @@ func TestRunCollectsEmails(t *testing.T) {
 func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<html><body>alpha alpha beta contact ops@acme.test</body></html>`)
+		// "contact" is generic (dropped); gizmo/gadget are coined (kept).
+		io.WriteString(w, `<html><body>gizmo gizmo gadget contact ops@acme.test</body></html>`)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h))
 	defer srv.Close()
@@ -149,9 +167,13 @@ func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read wordlist file: %v", err)
 	}
-	// "alpha" occurs twice, so with -count and the default freq sort it leads.
-	if !strings.HasPrefix(string(wl), "2 alpha\n") {
-		t.Errorf("wordlist file should start with \"2 alpha\"; got:\n%s", wl)
+	// "gizmo" occurs twice, so with -count and the frequency order it leads.
+	if !strings.HasPrefix(string(wl), "2 gizmo\n") {
+		t.Errorf("wordlist file should start with \"2 gizmo\"; got:\n%s", wl)
+	}
+	// "contact" is generic and must not survive.
+	if strings.Contains(string(wl), "contact") {
+		t.Errorf("blocklist should drop \"contact\"; got:\n%s", wl)
 	}
 	em, err := os.ReadFile(eFile)
 	if err != nil {
@@ -200,37 +222,6 @@ func TestRunWritesUsernames(t *testing.T) {
 	}
 }
 
-func TestRunMutateExpandsWordlist(t *testing.T) {
-	h := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<html><body>acme acme secret</body></html>`)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(h))
-	defer srv.Close()
-
-	var out, errb strings.Builder
-	code := run(context.Background(),
-		[]string{"-depth", "0", "-min", "3", "-mutate", "-years", "2024", "-sort", "alpha", srv.URL},
-		&out, &errb)
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
-	}
-
-	lines := map[string]bool{}
-	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		lines[l] = true
-	}
-	// Each base word plus its independent mutations (capitalize, leet, year, !/123).
-	for _, want := range []string{
-		"acme", "Acme", "@cm3", "acme2024", "acme!", "acme123",
-		"secret", "Secret", "$3cr3t", "secret2024", "secret!", "secret123",
-	} {
-		if !lines[want] {
-			t.Errorf("mutated wordlist missing %q; got:\n%s", want, out.String())
-		}
-	}
-}
-
 func TestRunPreviewsUsernamesOnStderr(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -262,88 +253,77 @@ func TestRunPreviewsUsernamesOnStderr(t *testing.T) {
 	}
 }
 
-// signalSite serves three pages where "widget" is boilerplate (on every page)
-// while "palletizer" and "gizmo" are concentrated on one. "contact" is a
-// built-in stopword. It drives the -sort signal tests.
-func signalSite() http.HandlerFunc {
+// blockSite serves three pages mixing generic words (the, home, about, with —
+// all blocked) with coined, site-specific terms. "swiftsort" recurs across
+// pages and in an <h1>; "palletizer" is on one page twice; "gizmo" appears once.
+// It drives the blocklist/ordering tests.
+func blockSite() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
 		case "/":
-			io.WriteString(w, `<html><body>widget widget contact `+
+			io.WriteString(w, `<html><body><h1>swiftsort</h1> the home about with `+
 				`<a href="/a">a</a> <a href="/b">b</a></body></html>`)
 		case "/a":
-			io.WriteString(w, `<html><body>widget palletizer palletizer palletizer</body></html>`)
+			io.WriteString(w, `<html><body>swiftsort palletizer palletizer</body></html>`)
 		case "/b":
-			io.WriteString(w, `<html><body>widget gizmo</body></html>`)
+			io.WriteString(w, `<html><body>swiftsort gizmo</body></html>`)
 		default:
 			http.NotFound(w, r)
 		}
 	}
 }
 
-func wordLines(s string) []string {
-	return strings.Split(strings.TrimSpace(s), "\n")
-}
-
-func lineIndex(lines []string, w string) int {
-	for i, l := range lines {
-		if strings.Fields(l)[0] == w {
-			return i
-		}
-	}
-	return -1
-}
-
-func TestRunSignalRanksDistinctiveAndDropsStopwords(t *testing.T) {
-	srv := httptest.NewServer(signalSite())
+func TestRunBlocklistDropsCommonKeepsDistinctive(t *testing.T) {
+	srv := httptest.NewServer(blockSite())
 	defer srv.Close()
 
 	var out, errb strings.Builder
-	code := run(context.Background(), []string{"-depth", "1", "-sort", "signal", srv.URL}, &out, &errb)
+	code := run(context.Background(), []string{"-depth", "1", srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 	got := out.String()
-	// "contact" is a built-in stopword and must be dropped by signal ranking.
-	if strings.Contains(got, "contact") {
-		t.Errorf("signal mode should drop the stopword \"contact\"; got:\n%s", got)
+	// Every generic word must be gone.
+	for _, bad := range []string{"the", "home", "about", "with"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("blocklist should drop the common word %q; got:\n%s", bad, got)
+		}
 	}
+	// The site-specific vocabulary must survive.
+	for _, good := range []string{"swiftsort", "palletizer", "gizmo"} {
+		if !strings.Contains(got, good) {
+			t.Errorf("distinctive word %q should survive; got:\n%s", good, got)
+		}
+	}
+	// Ordered by frequency: swiftsort (most frequent) first, then palletizer (2),
+	// then gizmo (1).
 	lines := wordLines(got)
-	pi, wi, gi := lineIndex(lines, "palletizer"), lineIndex(lines, "widget"), lineIndex(lines, "gizmo")
-	if pi < 0 || wi < 0 || gi < 0 {
-		t.Fatalf("expected palletizer, widget and gizmo in output; got:\n%s", got)
-	}
-	// palletizer (distinctive, repeated on one page) ranks first; gizmo
-	// (distinctive, one page) next; widget — on *every* page — is site-wide
-	// boilerplate and sinks to the bottom despite its higher raw frequency.
-	if pi >= gi || gi >= wi {
-		t.Errorf("ranking order wrong: palletizer=%d gizmo=%d widget=%d\n%s", pi, gi, wi, got)
-	}
-	if !strings.Contains(errb.String(), "signal-ranked") {
-		t.Errorf("summary should note signal-ranked; got:\n%s", errb.String())
+	si, pi, gi := lineIndex(lines, "swiftsort"), lineIndex(lines, "palletizer"), lineIndex(lines, "gizmo")
+	if si < 0 || pi < 0 || gi < 0 || si >= pi || pi >= gi {
+		t.Errorf("frequency order wrong: swiftsort=%d palletizer=%d gizmo=%d\n%s", si, pi, gi, got)
 	}
 }
 
 func TestRunExcludeSubtractsBaseline(t *testing.T) {
-	srv := httptest.NewServer(signalSite())
+	srv := httptest.NewServer(blockSite())
 	defer srv.Close()
 
 	dir := t.TempDir()
 	baseline := filepath.Join(dir, "baseline.txt")
-	if err := os.WriteFile(baseline, []byte("WIDGET\ngizmo\n"), 0o600); err != nil {
+	if err := os.WriteFile(baseline, []byte("SWIFTSORT\ngizmo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var out, errb strings.Builder
 	code := run(context.Background(),
-		[]string{"-depth", "1", "-sort", "signal", "-exclude", baseline, srv.URL}, &out, &errb)
+		[]string{"-depth", "1", "-exclude", baseline, srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 	got := out.String()
-	// Case-insensitive: "WIDGET" in the baseline removes "widget".
-	if strings.Contains(got, "widget") || strings.Contains(got, "gizmo") {
+	// Case-insensitive: "SWIFTSORT" in the baseline removes "swiftsort".
+	if strings.Contains(got, "swiftsort") || strings.Contains(got, "gizmo") {
 		t.Errorf("excluded words leaked into output:\n%s", got)
 	}
 	if !strings.Contains(got, "palletizer") {
@@ -354,56 +334,57 @@ func TestRunExcludeSubtractsBaseline(t *testing.T) {
 	}
 }
 
-func TestRunTopLimitsSignalOutput(t *testing.T) {
-	srv := httptest.NewServer(signalSite())
+func TestRunTopLimitsOutput(t *testing.T) {
+	srv := httptest.NewServer(blockSite())
 	defer srv.Close()
 
 	var out, errb strings.Builder
 	code := run(context.Background(),
-		[]string{"-depth", "1", "-sort", "signal", "-top", "1", srv.URL}, &out, &errb)
+		[]string{"-depth", "1", "-top", "1", srv.URL}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
-	if got := strings.TrimSpace(out.String()); got != "palletizer" {
-		t.Errorf("-top 1 should keep only the top-ranked word; got:\n%s", got)
+	if got := strings.TrimSpace(out.String()); got != "swiftsort" {
+		t.Errorf("-top 1 should keep only the most frequent word; got:\n%s", got)
 	}
 }
 
-func TestRunSignalMutateCuratesThenMutates(t *testing.T) {
-	srv := httptest.NewServer(signalSite())
+func TestRunMutateCuratesThenMutates(t *testing.T) {
+	srv := httptest.NewServer(blockSite())
 	defer srv.Close()
 
 	var out, errb strings.Builder
 	code := run(context.Background(),
-		[]string{"-depth", "1", "-sort", "signal", "-top", "1", "-mutate", "-years", "2024", srv.URL},
+		[]string{"-depth", "1", "-top", "1", "-mutate", "-years", "2024", srv.URL},
 		&out, &errb)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 	got := out.String()
 	lines := wordLines(got)
-	// Only the single curated survivor (palletizer) is mutated — its base comes
-	// first, followed by its variants.
-	if lines[0] != "palletizer" {
+	// Only the single curated survivor (swiftsort) is mutated — base first, then
+	// its variants.
+	if lines[0] != "swiftsort" {
 		t.Errorf("curated base should lead the mutated output; got first line %q\n%s", lines[0], got)
 	}
-	for _, want := range []string{"palletizer", "Palletizer", "palletizer2024", "palletizer!", "palletizer123"} {
+	for _, want := range []string{"swiftsort", "Swiftsort", "swiftsort2024", "swiftsort!", "swiftsort123"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("mutated output missing %q; got:\n%s", want, got)
 		}
 	}
 	// Words that did not survive curation must not be mutated (or present).
-	if strings.Contains(got, "widget") || strings.Contains(got, "gizmo") {
+	if strings.Contains(got, "palletizer") || strings.Contains(got, "gizmo") {
 		t.Errorf("curate-then-mutate leaked a non-survivor:\n%s", got)
 	}
 }
 
 func TestRunSummaryCountMatchesOutputWithTop(t *testing.T) {
-	// The stderr "N words" count must equal the number of words actually
-	// written, including in freq mode when -top caps the output.
+	// The stderr "N words" count must equal the number of words actually written,
+	// including when -top caps the output. Uses coined words so the blocklist
+	// does not interfere with the count.
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<html><body>alpha alpha alpha beta beta gamma delta epsilon</body></html>`)
+		io.WriteString(w, `<html><body>gizmo gizmo gizmo gadget gadget zephyr quxbot zephyrine</body></html>`)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h))
 	defer srv.Close()
@@ -422,39 +403,84 @@ func TestRunSummaryCountMatchesOutputWithTop(t *testing.T) {
 	}
 }
 
-func TestRunSignalHarvestsMetaKeywords(t *testing.T) {
-	// "zephyrcodename" lives only in a meta keywords tag — never in the visible
-	// body — so body-only harvesting (freq) misses it, while signal mode picks
-	// it up as high-signal structural vocabulary.
+func TestRunHarvestsMetaKeywords(t *testing.T) {
+	// A coined term living only in a <meta keywords> tag — never in the visible
+	// body — must still be harvested, because cmd folds each page's structural
+	// text (title/meta/headings/alt) into the word count.
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, `<html><head>`+
 			`<meta name="keywords" content="zephyrcodename">`+
-			`</head><body>widget widget gadget</body></html>`)
+			`</head><body>gizmo gizmo gadget</body></html>`)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h))
 	defer srv.Close()
 
-	var freqOut, freqErr strings.Builder
-	if code := run(context.Background(), []string{"-depth", "0", srv.URL}, &freqOut, &freqErr); code != 0 {
-		t.Fatalf("freq exit = %d; stderr:\n%s", code, freqErr.String())
+	var out, errb strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", srv.URL}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d; stderr:\n%s", code, errb.String())
 	}
-	if strings.Contains(freqOut.String(), "zephyrcodename") {
-		t.Errorf("freq mode should not see the meta-only keyword; got:\n%s", freqOut.String())
+	if !strings.Contains(out.String(), "zephyrcodename") {
+		t.Errorf("meta-keyword term should be harvested into the wordlist; got:\n%s", out.String())
+	}
+}
+
+func TestRunCustomCommonList(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>gizmo gadget zephyr</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	// A -common file replaces the built-in list: here it blocks "gizmo" (which
+	// the built-in list would have kept) and leaves "the"/"home" unblocked by the
+	// common half — though "zephyr"/"gadget" still survive.
+	dir := t.TempDir()
+	common := filepath.Join(dir, "common.txt")
+	if err := os.WriteFile(common, []byte("gizmo\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	var sigOut, sigErr strings.Builder
-	if code := run(context.Background(), []string{"-depth", "0", "-sort", "signal", srv.URL}, &sigOut, &sigErr); code != 0 {
-		t.Fatalf("signal exit = %d; stderr:\n%s", code, sigErr.String())
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", "-common", common, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
-	if !strings.Contains(sigOut.String(), "zephyrcodename") {
-		t.Errorf("signal mode should harvest the meta keyword; got:\n%s", sigOut.String())
+	got := out.String()
+	if strings.Contains(got, "gizmo") {
+		t.Errorf("-common list should block \"gizmo\"; got:\n%s", got)
+	}
+	for _, want := range []string{"gadget", "zephyr"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("-common run dropped %q unexpectedly; got:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(errb.String(), "custom common list") {
+		t.Errorf("summary should note the custom common list; got:\n%s", errb.String())
+	}
+}
+
+func TestTargetKeepSet(t *testing.T) {
+	keep := targetKeepSet("http://apple.example/path")
+	if !keep["apple"] {
+		t.Errorf("want host label \"apple\" kept; got %v", keep)
+	}
+	if keep["example"] {
+		t.Errorf("TLD label \"example\" should not be kept; got %v", keep)
+	}
+	keep = targetKeepSet("https://www.acme.co/")
+	if !keep["acme"] {
+		t.Errorf("want \"acme\" kept; got %v", keep)
+	}
+	if keep["www"] {
+		t.Errorf("\"www\" should be skipped; got %v", keep)
 	}
 }
 
 // phraseSite serves a page where "Swift Sort" recurs (h1 + body) and the body
-// also contains an all-stopword adjacency ("contact us"). It drives the phrase
-// tests.
+// also contains an all-function-word adjacency ("contact us"). It drives the
+// phrase tests.
 func phraseSite() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -481,13 +507,14 @@ func TestRunPhrasesToFile(t *testing.T) {
 	}
 	ph := string(data)
 	// "swift sort" occurs 3 times (h1 + twice in the paragraph), so with the
-	// frequency sort it leads the file.
+	// frequency order it leads the file. (phraseKeep uses the SMALL stopword set,
+	// so "swift sort" survives even though "sort" is a common word.)
 	if !strings.HasPrefix(ph, "swift sort\n") {
 		t.Errorf("most frequent phrase should lead the phrases file; got:\n%s", ph)
 	}
-	// "contact us" is all-stopword and must be dropped.
+	// "contact us" is all function words and must be dropped.
 	if strings.Contains(ph, "contact us") {
-		t.Errorf("all-stopword phrase should be dropped; got:\n%s", ph)
+		t.Errorf("all-function-word phrase should be dropped; got:\n%s", ph)
 	}
 	// Phrases are a separate stream — never in the stdout wordlist.
 	if strings.Contains(out.String(), "swift sort") {

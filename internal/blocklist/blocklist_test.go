@@ -47,6 +47,29 @@ func TestWebChromeAndAssetsBlocked(t *testing.T) {
 	}
 }
 
+// IsStopword must use only the SMALL function-word/web-chrome set, so that
+// phrase parts which are common nouns ("cold", "chain") are NOT treated as
+// stopwords even though they are in the large common list. Otherwise phrase
+// extraction would discard distinctive multi-word terms like "cold chain".
+func TestIsStopwordUsesSmallSetOnly(t *testing.T) {
+	// Function words / chrome: stopwords.
+	for _, w := range []string{"the", "of", "us", "contact", "sort", "footer"} {
+		if !IsStopword(w) {
+			t.Errorf("IsStopword(%q) = false, want true", w)
+		}
+	}
+	// Common nouns that are Blocked (in the big list) but must NOT be stopwords,
+	// so phrases keep them.
+	for _, w := range []string{"cold", "chain", "warehouse", "logistics"} {
+		if IsStopword(w) {
+			t.Errorf("IsStopword(%q) = true, want false (would kill phrases)", w)
+		}
+		if !Blocked(w) {
+			t.Errorf("precondition: Blocked(%q) should be true for this test to be meaningful", w)
+		}
+	}
+}
+
 // Guard against the embed silently failing: the common list alone is ~9.9k.
 func TestListIsSubstantial(t *testing.T) {
 	if n := Size(); n < 5000 {

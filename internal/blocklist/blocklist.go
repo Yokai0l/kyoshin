@@ -25,6 +25,13 @@ var stopwordData string
 // blocked is the lowercased union of both embedded lists, built once at startup.
 var blocked = buildSet(commonData, stopwordData)
 
+// stopwords is the small set alone (function words + web chrome), used by
+// IsStopword. It is kept separate from blocked so phrase extraction can drop
+// all-function-word groups ("of the") while keeping multi-word terms whose
+// parts are common nouns ("cold chain", "zephyr falls") — those parts are in
+// the large common list but not in this small one.
+var stopwords = buildSet(stopwordData)
+
 // buildSet parses the embedded lists into a lookup set. Blank lines and lines
 // beginning with '#' (comments/attribution headers) are ignored; every other
 // line is trimmed and lowercased.
@@ -47,6 +54,15 @@ func buildSet(sources ...string) map[string]struct{} {
 // the wordlist. The comparison is case-insensitive.
 func Blocked(word string) bool {
 	_, ok := blocked[strings.ToLower(word)]
+	return ok
+}
+
+// IsStopword reports whether word is in the small function-word / web-chrome
+// set only (not the large common-English list). Phrase extraction uses it to
+// drop groups made entirely of function words. The comparison is
+// case-insensitive.
+func IsStopword(word string) bool {
+	_, ok := stopwords[strings.ToLower(word)]
 	return ok
 }
 

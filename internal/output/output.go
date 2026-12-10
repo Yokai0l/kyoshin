@@ -1,7 +1,8 @@
-// output.go writes cobweb's results — the wordlist and the collected emails —
-// to an io.Writer (stdout or a file). It owns ordering (frequency or
-// alphabetical) and the optional frequency-prefixed format, so cmd stays thin
-// and the formatting is unit-tested in one place.
+// output.go writes cobweb's results — the wordlist, the collected emails and
+// usernames — to an io.Writer (stdout or a file). The wordlist is always
+// ordered by descending frequency (with an alphabetical tiebreak so output is
+// deterministic); cmd decides what the list contains. Keeping the formatting
+// here lets it be unit-tested in one place and keeps cmd thin.
 package output
 
 import (
@@ -12,88 +13,36 @@ import (
 	"strings"
 )
 
-// SortMode controls the order of the wordlist.
-type SortMode int
-
-const (
-	// SortFreq orders by descending frequency, with an alphabetical tiebreak so
-	// the output is deterministic even when words share a count.
-	SortFreq SortMode = iota
-	// SortAlpha orders alphabetically.
-	SortAlpha
-	// SortSignal orders by distinctiveness (see internal/score). WriteWordlist
-	// cannot compute it from a bare frequency map, so callers using this mode
-	// rank with internal/score and write the result with WriteRanked.
-	SortSignal
-)
-
-func (m SortMode) String() string {
-	switch m {
-	case SortFreq:
-		return "freq"
-	case SortAlpha:
-		return "alpha"
-	case SortSignal:
-		return "signal"
-	default:
-		return "unknown"
-	}
-}
-
-// ParseSortMode maps a -sort flag value to a SortMode.
-func ParseSortMode(s string) (SortMode, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "freq":
-		return SortFreq, nil
-	case "alpha", "alphabetical":
-		return SortAlpha, nil
-	case "signal", "smart":
-		return SortSignal, nil
-	default:
-		return SortFreq, fmt.Errorf("unknown sort %q (want \"freq\", \"alpha\" or \"signal\")", s)
-	}
-}
-
 // WordlistOptions controls how the wordlist is rendered and filtered.
 type WordlistOptions struct {
-	Sort    SortMode
 	Count   bool            // prefix each line with the word's frequency ("12 word")
 	Exclude map[string]bool // drop words whose lowercase form is a key (e.g. a baseline list); nil means none
 	Limit   int             // keep at most this many words after ordering and exclusion; 0 means all
 }
 
-// WriteWordlist writes counts to w, one word per line, ordered per opts.Sort
-// (freq or alpha), after dropping excluded words and capping to opts.Limit.
-// With opts.Count each line is "<freq> <word>" (for inspection, not piping). It
-// returns the number of words actually written (post-exclusion, post-limit).
-// SortSignal is not handled here — rank with internal/score and use WriteRanked.
+// WriteWordlist writes counts to w, one word per line, ordered by descending
+// frequency (alphabetical tiebreak), after dropping excluded words and capping
+// to opts.Limit. With opts.Count each line is "<freq> <word>" (for inspection,
+// not piping). It returns the number of words actually written.
 func WriteWordlist(w io.Writer, counts map[string]int, opts WordlistOptions) (int, error) {
-	type wordCount struct {
-		word string
-		n    int
+	words := make([]string, 0, len(counts))
+	for word := range counts {
+		words = append(words, word)
 	}
-	items := make([]wordCount, 0, len(counts))
-	for word, n := range counts {
-		items = append(items, wordCount{word, n})
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if opts.Sort == SortFreq && items[i].n != items[j].n {
-			return items[i].n > items[j].n // higher frequency first
+	sort.Slice(words, func(i, j int) bool {
+		if counts[words[i]] != counts[words[j]] {
+			return counts[words[i]] > counts[words[j]] // higher frequency first
 		}
-		return items[i].word < items[j].word // alphabetical (and freq tiebreak)
+		return words[i] < words[j] // alphabetical tiebreak
 	})
-	words := make([]string, len(items))
-	for i, it := range items {
-		words[i] = it.word
-	}
 	return writeWords(w, words, counts, opts)
 }
 
-// WriteRanked writes words to w in the given order (as produced by a ranker),
-// applying the same exclusion, limit and count-prefix rules as WriteWordlist,
+// WriteOrdered writes words to w in the order given (e.g. a curated-then-mutated
+// list from cmd), applying the same exclude/limit/count rules as WriteWordlist,
 // and returns the number of words actually written. counts supplies the
 // frequency shown with opts.Count.
-func WriteRanked(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) (int, error) {
+func WriteOrdered(w io.Writer, words []string, counts map[string]int, opts WordlistOptions) (int, error) {
 	return writeWords(w, words, counts, opts)
 }
 

@@ -22,14 +22,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yokai0l/cobweb/internal/blocklist"
 	"github.com/Yokai0l/cobweb/internal/crawl"
 	"github.com/Yokai0l/cobweb/internal/extract"
 	"github.com/Yokai0l/cobweb/internal/mutate"
 	"github.com/Yokai0l/cobweb/internal/output"
-	"github.com/Yokai0l/cobweb/internal/score"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -77,7 +77,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		workers  = fs.Int("workers", 10, "number of concurrent fetchers")
 		delay    = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
 		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
-		ua       = fs.String("ua", "cobweb/0.5", "User-Agent header")
+		ua       = fs.String("ua", "cobweb/0.6", "User-Agent header")
 		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
@@ -88,13 +88,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		lower       = fs.Bool("lower", false, "lowercase all words")
 		withNumbers = fs.Bool("with-numbers", false, "keep words containing digits")
 
-		wFile   = fs.String("w", "", "write the wordlist to this file instead of stdout")
-		eFile   = fs.String("e", "", "write collected emails to this file")
-		sortStr = fs.String("sort", "freq", "wordlist order: freq | alpha | signal (signal = distinctiveness ranking, drops stopwords)")
-		count   = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
+		wFile = fs.String("w", "", "write the wordlist to this file instead of stdout")
+		eFile = fs.String("e", "", "write collected emails to this file")
+		count = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
 
-		excludeFile = fs.String("exclude", "", "subtract words in this file (e.g. rockyou.txt) from the wordlist; matched case-insensitively")
-		top         = fs.Int("top", 0, "keep at most N words after ordering and exclusion (0 = all); most useful with -sort signal")
+		commonFile  = fs.String("common", "", "replace the built-in common-words blocklist with this file (one word per line)")
+		excludeFile = fs.String("exclude", "", "also subtract words in this file (e.g. rockyou.txt) from the wordlist; matched case-insensitively")
+		top         = fs.Int("top", 0, "keep at most N words after ordering and exclusion (0 = all)")
 
 		uFile = fs.String("u", "", "write candidate usernames (from email local-parts and -names) to this file")
 		names = fs.String("names", "", "comma-separated real names to expand into usernames (first.last, flast, f.last, firstl)")
@@ -135,19 +135,34 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
-	sortMode, err := output.ParseSortMode(*sortStr)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 2
+	// Load optional word-list files up front so a bad path fails before crawling.
+	// -common overrides the built-in common-words blocklist; -exclude is an extra
+	// baseline (e.g. rockyou) subtracted on top of it.
+	var customCommon map[string]bool
+	if *commonFile != "" {
+		customCommon, err = loadWordSet(*commonFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: reading -common file: %v\n", err)
+			return 2
+		}
 	}
-
-	// Load the -exclude baseline up front so a bad path fails before crawling.
 	var excludeSet map[string]bool
 	if *excludeFile != "" {
-		excludeSet, err = loadExcludeSet(*excludeFile)
+		excludeSet, err = loadWordSet(*excludeFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: reading -exclude file: %v\n", err)
 			return 2
+		}
+	}
+
+	// isCommon decides whether a crawled word is generic and should be dropped.
+	// By default it is the built-in blocklist (common English + web chrome). With
+	// -common the supplied list replaces the common half, but the built-in
+	// web-chrome/stopword terms still apply.
+	isCommon := blocklist.Blocked
+	if customCommon != nil {
+		isCommon = func(w string) bool {
+			return customCommon[strings.ToLower(w)] || blocklist.IsStopword(w)
 		}
 	}
 
@@ -237,6 +252,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	for i := range result.Pages {
 		counter.Add(result.Pages[i].Text)
+		// Also harvest the page's structural text (title, meta description/
+		// keywords, headings, image alt). These carry high-value vocabulary that
+		// may not appear in the body — notably <meta keywords>. The URL path is
+		// deliberately NOT mined here (it leaked slug stems like "index").
+		counter.Add(result.Pages[i].Signal)
 		emails.AddText(result.Pages[i].Text)
 		for _, m := range result.Pages[i].Mailtos {
 			emails.AddMailto(m)
@@ -248,9 +268,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	counts := counter.Counts()
 	found := emails.Emails()
 
-	// Wordlist: stdout by default, or the -w file. internal/output owns the
-	// ordering (-sort), the exclusion/limit filters and the optional -count
-	// prefix.
+	// Drop generic words: anything in the common-words blocklist is removed, so
+	// what remains is the site's own vocabulary. The target's own host labels are
+	// force-kept, so a company whose name is itself a common word ("apple",
+	// "shell") is never filtered away.
+	keep := targetKeepSet(startURL)
+	for w := range counts {
+		if isCommon(w) && !keep[strings.ToLower(w)] {
+			delete(counts, w)
+		}
+	}
+
+	// Wordlist: stdout by default, or the -w file.
 	wordlistW := stdout
 	if *wFile != "" {
 		f, ferr := os.Create(*wFile)
@@ -262,29 +291,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		wordlistW = f
 	}
 
-	// Two orderings. freq/alpha is the original behavior: a frequency map,
-	// optionally mutation-expanded, filtered by -exclude/-top at write time.
-	// signal is the "smart" path: rank by distinctiveness (stopwords dropped,
-	// TF-IDF across pages), then curate — drop excluded words and cap to -top —
-	// and only then mutate the survivors, so mutation never multiplies garbage.
+	// One wordlist, ordered by site frequency. -exclude subtracts a baseline and
+	// -top caps the list. With -mutate we curate first (order, exclude, cap) and
+	// only then expand the survivors, so mutation never multiplies filler.
 	var wordlistLen int
 	var werr error
-	if sortMode == output.SortSignal {
-		ranker := score.NewRanker()
-		for i := range result.Pages {
-			ranker.AddDocument(extract.Filter(result.Pages[i].Text, opts), signalTokens(&result.Pages[i], opts))
-		}
-		words, rankCounts := curate(ranker.Rank(), excludeSet, *top)
-		if *mutateOn {
-			words, rankCounts = expandOrdered(words, rankCounts, mutateOpts)
-		}
-		wordlistLen, werr = output.WriteRanked(wordlistW, words, rankCounts, output.WordlistOptions{Count: *count})
+	if *mutateOn {
+		words, base := curate(counts, excludeSet, *top)
+		words, expanded := expandOrdered(words, base, mutateOpts)
+		wordlistLen, werr = output.WriteOrdered(wordlistW, words, expanded, output.WordlistOptions{Count: *count})
 	} else {
-		if *mutateOn {
-			counts = mutate.Expand(counts, mutateOpts)
-		}
 		wordlistLen, werr = output.WriteWordlist(wordlistW, counts, output.WordlistOptions{
-			Sort: sortMode, Count: *count, Exclude: excludeSet, Limit: *top,
+			Count: *count, Exclude: excludeSet, Limit: *top,
 		})
 	}
 	if werr != nil {
@@ -354,7 +372,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			defer func() { _ = f.Close() }()
-			if _, perr := output.WriteWordlist(f, pc, output.WordlistOptions{Sort: output.SortFreq}); perr != nil {
+			if _, perr := output.WriteWordlist(f, pc, output.WordlistOptions{}); perr != nil {
 				fmt.Fprintf(stderr, "error: writing phrases: %v\n", perr)
 				return 1
 			}
@@ -375,8 +393,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		extra += fmt.Sprintf(", %d phrases", phraseCount)
 	}
 	var notes []string
-	if sortMode == output.SortSignal {
-		notes = append(notes, "signal-ranked")
+	if customCommon != nil {
+		notes = append(notes, "custom common list")
 	}
 	if excludeSet != nil {
 		notes = append(notes, "excluded baseline")
@@ -404,12 +422,15 @@ func previewList(w io.Writer, label string, items []string) {
 	}
 }
 
-// phraseKeep drops phrases made entirely of stopwords ("of the", "to the"),
-// which are useless as password material; a group with at least one content
-// word is kept. It is the keep predicate handed to extract.NewPhraseCounter.
+// phraseKeep drops phrases made entirely of function words ("of the", "to the"),
+// which are useless as password material; a group with at least one non-function
+// word is kept. It uses the SMALL stopword set (blocklist.IsStopword), not the
+// full common-words blocklist, so a phrase like "cold chain" survives even
+// though "cold" and "chain" are common words on their own. It is the keep
+// predicate handed to extract.NewPhraseCounter.
 func phraseKeep(words []string) bool {
 	for _, w := range words {
-		if !score.IsStopword(w) {
+		if !blocklist.IsStopword(w) {
 			return true
 		}
 	}
@@ -447,10 +468,12 @@ func previewPhrases(w io.Writer, counts map[string]int, limit int) {
 	}
 }
 
-// loadExcludeSet reads a baseline wordlist file (e.g. rockyou) into a set of
-// lowercased words for -exclude. It streams the file so a large list does not
-// cost roughly twice its size in memory; blank lines are ignored.
-func loadExcludeSet(path string) (map[string]bool, error) {
+// loadWordSet reads a wordlist file (e.g. rockyou for -exclude, or a custom
+// common-words list for -common) into a set of lowercased words. It streams the
+// file so a large list does not cost roughly twice its size in memory; blank
+// lines are ignored. An empty or blank-only file yields a nil set, so the
+// caller behaves as if the flag were absent.
+func loadWordSet(path string) (map[string]bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -473,23 +496,35 @@ func loadExcludeSet(path string) (map[string]bool, error) {
 	return set, nil
 }
 
-// curate turns a distinctiveness ranking into an ordered word list plus a
-// word->count map, dropping any word whose lowercase form is in exclude and
-// keeping at most top words (0 = all). The ranking order is preserved.
-func curate(ranked []score.Scored, exclude map[string]bool, top int) ([]string, map[string]int) {
-	words := make([]string, 0, len(ranked))
-	counts := make(map[string]int, len(ranked))
-	for _, s := range ranked {
-		if exclude != nil && exclude[strings.ToLower(s.Word)] {
+// curate orders a word->frequency map by descending frequency (with an
+// alphabetical tiebreak), drops any word whose lowercase form is in exclude, and
+// keeps at most top words (0 = all). It returns the ordered words and their
+// counts, ready for -mutate expansion. The ordering mirrors
+// output.WriteWordlist so mutated and non-mutated runs agree on which words win.
+func curate(counts map[string]int, exclude map[string]bool, top int) ([]string, map[string]int) {
+	ordered := make([]string, 0, len(counts))
+	for w := range counts {
+		ordered = append(ordered, w)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if counts[ordered[i]] != counts[ordered[j]] {
+			return counts[ordered[i]] > counts[ordered[j]]
+		}
+		return ordered[i] < ordered[j]
+	})
+	words := make([]string, 0, len(ordered))
+	out := make(map[string]int, len(ordered))
+	for _, w := range ordered {
+		if exclude != nil && exclude[strings.ToLower(w)] {
 			continue
 		}
-		words = append(words, s.Word)
-		counts[s.Word] = s.Count
+		words = append(words, w)
+		out[w] = counts[w]
 		if top > 0 && len(words) >= top {
 			break
 		}
 	}
-	return words, counts
+	return words, out
 }
 
 // expandOrdered applies -mutate to an ordered, curated word list: each base
@@ -516,15 +551,25 @@ func expandOrdered(words []string, counts map[string]int, opts mutate.Options) (
 	return out, outCounts
 }
 
-// signalTokens returns the high-signal tokens for a page: the words of its
-// structural text (title, select meta tags, headings, image alt — collected by
-// the crawler into Page.Signal) plus the words in its URL path, which often
-// carry product and section names (/products/swiftsort -> "swiftsort").
-// internal/score boosts these in the ranking.
-func signalTokens(p *crawl.Page, opts extract.Options) []string {
-	toks := extract.Filter(p.Signal, opts)
-	if u, err := url.Parse(p.URL); err == nil {
-		toks = append(toks, extract.Filter(strings.ReplaceAll(u.Path, "/", " "), opts)...)
+// targetKeepSet returns the host labels of the start URL that should be kept in
+// the wordlist even when they are common words. The company's own name is a
+// prime password seed, but may be an everyday word ("apple", "shell") that the
+// blocklist would otherwise drop. The final label (the TLD) and "www" are
+// skipped. Multi-part public suffixes (e.g. "co.uk") are not special-cased, so
+// at most one extra generic label ("co") may be kept — harmless for a wordlist.
+func targetKeepSet(startURL string) map[string]bool {
+	keep := make(map[string]bool)
+	u, err := url.Parse(startURL)
+	if err != nil {
+		return keep
 	}
-	return toks
+	labels := strings.Split(u.Hostname(), ".")
+	for i, l := range labels {
+		l = strings.ToLower(strings.TrimSpace(l))
+		if l == "" || l == "www" || i == len(labels)-1 {
+			continue // skip blanks, www, and the TLD
+		}
+		keep[l] = true
+	}
+	return keep
 }
