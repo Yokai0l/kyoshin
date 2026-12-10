@@ -77,6 +77,7 @@ type Page struct {
 	Signal  string   // signal text: title, meta description/keywords/author, headings, image alt, HTML comments, inline script/JSON string literals
 	Links   []string // absolute, in-scope-agnostic links found on the page
 	Mailtos []string // raw mailto: hrefs found on the page (for email extraction)
+	Authors []string // <meta name="author"> values (person names, for username routing)
 }
 
 // Result is everything one crawl collected.
@@ -382,7 +383,7 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 
 	// Resolve links against the final URL, after any in-scope redirects.
 	base := resp.Request.URL
-	text, signal, links, mailtos, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
+	text, signal, links, mailtos, authors, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return p, fmt.Errorf("parse %s: %w", it.url, err)
 	}
@@ -390,6 +391,7 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 	p.Signal = signal
 	p.Links = links
 	p.Mailtos = mailtos
+	p.Authors = authors
 	return p, nil
 }
 

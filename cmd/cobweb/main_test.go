@@ -477,6 +477,72 @@ func TestRunCustomCommonList(t *testing.T) {
 	}
 }
 
+func TestRunRoutesAuthorNamesToUsernames(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		// A byline author whose surname also appears in the body, plus distinctive
+		// site vocabulary that must survive.
+		io.WriteString(w, `<html><head><meta name="author" content="Jane Okafor"></head>`+
+			`<body><h1>Swiftsort palletizing</h1><p>Led by Jane Okafor, palletizing lead.</p></body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	uFile := filepath.Join(dir, "users.txt")
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", "-lower", "-u", uFile, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+
+	// The byline name tokens are routed OUT of the wordlist.
+	lines := wordLines(out.String())
+	for _, bad := range []string{"jane", "okafor"} {
+		if lineIndex(lines, bad) >= 0 {
+			t.Errorf("person-name token %q should leave the wordlist; got:\n%s", bad, out.String())
+		}
+	}
+	// Distinctive site words still survive.
+	if lineIndex(lines, "swiftsort") < 0 {
+		t.Errorf("distinctive word \"swiftsort\" should remain; got:\n%s", out.String())
+	}
+	// ...and the name is derived INTO usernames.
+	ub, err := os.ReadFile(uFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"jane.okafor", "jokafor"} {
+		if !strings.Contains(string(ub), want) {
+			t.Errorf("usernames missing %q; got:\n%s", want, string(ub))
+		}
+	}
+}
+
+func TestRunNamesFlagRoutesOutOfWordlist(t *testing.T) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body><h1>palletizing robotics</h1><p>led by Dmitri Volkov</p></body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-depth", "0", "-lower", "-names", "Dmitri Volkov", srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	lines := wordLines(out.String())
+	for _, bad := range []string{"dmitri", "volkov"} {
+		if lineIndex(lines, bad) >= 0 {
+			t.Errorf("-names token %q should leave the wordlist; got:\n%s", bad, out.String())
+		}
+	}
+	if lineIndex(lines, "palletizing") < 0 {
+		t.Errorf("distinctive word \"palletizing\" should remain; got:\n%s", out.String())
+	}
+}
+
 func TestTargetKeepSet(t *testing.T) {
 	// Only the registrable domain's leftmost label is kept — never subdomains,
 	// "www", or (multi-part) public-suffix labels.

@@ -31,7 +31,7 @@ func TestExtractPageText(t *testing.T) {
 <body><h1>Acme Widgets</h1><p>Durable gadgets for everyone.</p>
 <noscript>please enable javascript</noscript></body></html>`
 
-	text, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	text, _, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestExtractPageSignal(t *testing.T) {
 <p>Ordinary body copy here.</p>
 </body></html>`
 
-	text, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	text, signal, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestExtractPageSignalSkipsInertContainers(t *testing.T) {
 <img alt="realbodyalt">
 </body></html>`
 
-	_, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	_, signal, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +113,22 @@ func TestExtractPageSignalSkipsInertContainers(t *testing.T) {
 	}
 }
 
+func TestExtractPageAuthors(t *testing.T) {
+	const doc = `<!doctype html><html><head>
+<meta name="author" content="Jane Roe">
+<meta name="author" content="  ">
+<meta name="description" content="not a person">
+</head><body><p>copy</p></body></html>`
+
+	_, _, _, _, authors, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(authors) != 1 || authors[0] != "Jane Roe" {
+		t.Errorf("authors = %v, want [\"Jane Roe\"] (blank author dropped, non-author meta ignored)", authors)
+	}
+}
+
 func TestExtractPageHarvestsCommentsAndInlineScripts(t *testing.T) {
 	const doc = `<!doctype html><html><head>
 <script type="application/json">{"project":"bluefin","env":"staging"}</script>
@@ -123,7 +139,7 @@ func TestExtractPageHarvestsCommentsAndInlineScripts(t *testing.T) {
 <template><!-- inerttemplatecomment --><script>var x='inerttemplatestr'</script></template>
 </body></html>`
 
-	text, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	text, signal, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +200,7 @@ func TestExtractPageLinks(t *testing.T) {
 <a href="javascript:void(0)">js</a>
 </body></html>`
 
-	_, _, links, mailtos, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
+	_, _, links, mailtos, _, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}

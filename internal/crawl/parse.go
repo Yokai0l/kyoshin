@@ -52,10 +52,10 @@ var signalMetaProps = map[string]bool{"og:title": true, "og:description": true, 
 // base is the URL the document was fetched from; relative links resolve against
 // it unless the document carries a <base href>, which (per the HTML spec) wins.
 // Links are de-duplicated within the page to keep the frontier tidy.
-func extractPage(base *url.URL, r io.Reader) (text, signal string, links []string, mailtos []string, err error) {
-	doc, err := html.Parse(r)
-	if err != nil {
-		return "", "", nil, nil, err
+func extractPage(base *url.URL, r io.Reader) (text, signal string, links, mailtos, authors []string, err error) {
+	doc, perr := html.Parse(r)
+	if perr != nil {
+		return "", "", nil, nil, nil, perr
 	}
 
 	var (
@@ -95,12 +95,18 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 				// Gate on skipText like the text path, so a <meta>/<img> inside an
 				// inert container (<template>, <svg>, ...) is not harvested.
 				if !skipText {
-					name, _ := attrVal(n, "name")
-					prop, _ := attrVal(n, "property")
-					if signalMetaNames[strings.ToLower(strings.TrimSpace(name))] ||
-						signalMetaProps[strings.ToLower(strings.TrimSpace(prop))] {
+					rawName, _ := attrVal(n, "name")
+					rawProp, _ := attrVal(n, "property")
+					name := strings.ToLower(strings.TrimSpace(rawName))
+					prop := strings.ToLower(strings.TrimSpace(rawProp))
+					if signalMetaNames[name] || signalMetaProps[prop] {
 						if content, ok := attrVal(n, "content"); ok {
 							addSignal(content)
+							// <meta name="author"> names a person: collect it so cmd
+							// can route the name into usernames and out of the wordlist.
+							if name == "author" && strings.TrimSpace(content) != "" {
+								authors = append(authors, content)
+							}
 						}
 					}
 				}
@@ -177,7 +183,7 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 		seen[abs] = struct{}{}
 		links = append(links, abs)
 	}
-	return sb.String(), sig.String(), links, mailtos, nil
+	return sb.String(), sig.String(), links, mailtos, authors, nil
 }
 
 // isMailtoHref reports whether href is a mailto: link (case-insensitive scheme).

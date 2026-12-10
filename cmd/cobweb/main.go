@@ -282,13 +282,40 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	counts := counter.Counts()
 	found := emails.Emails()
 
-	// Drop generic words: anything in the common-words blocklist is removed, so
-	// what remains is the site's own vocabulary. The target's own host labels are
-	// force-kept, so a company whose name is itself a common word ("apple",
-	// "shell") is never filtered away.
+	// Person names found on the site (<meta name="author">) and any names passed
+	// with -names are routed to usernames, not left in the wordlist: a byline
+	// surname is weak wordlist material but a strong username guess. Collect the
+	// raw names (for username derivation) and the set of their lowercased tokens
+	// (to subtract from the wordlist).
+	var authorNames []string
+	for i := range result.Pages {
+		authorNames = append(authorNames, result.Pages[i].Authors...)
+	}
+	personTokens := make(map[string]bool)
+	addPersonTokens := func(name string) {
+		for _, tok := range extract.Tokenize(name) {
+			personTokens[strings.ToLower(tok)] = true
+		}
+	}
+	for _, n := range authorNames {
+		addPersonTokens(n)
+	}
+	for _, n := range strings.Split(*names, ",") {
+		addPersonTokens(n)
+	}
+
+	// Drop generic words: anything in the common-words blocklist, plus the
+	// person-name tokens above, is removed — so what remains is the site's own
+	// vocabulary. The target's own host labels are force-kept, so a company whose
+	// name is itself a common word ("apple", "shell") — or happens to match a
+	// byline token — is never filtered away.
 	keep := targetKeepSet(startURL)
 	for w := range counts {
-		if isCommon(w) && !keep[strings.ToLower(w)] {
+		lw := strings.ToLower(w)
+		if keep[lw] {
+			continue
+		}
+		if isCommon(w) || personTokens[lw] {
 			delete(counts, w)
 		}
 	}
@@ -341,10 +368,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		previewList(stderr, "emails", found)
 	}
 
-	// Candidate usernames (opt-in): from the local part of collected emails,
-	// plus any real names passed with -names expanded into common formats.
-	// Written to the -u file, or previewed on stderr when only -names was given;
-	// stdout stays a clean, pipeable wordlist either way.
+	// Candidate usernames (opt-in): from the local part of collected emails, the
+	// author bylines found on the site, and any real names passed with -names,
+	// each expanded into common formats. Written to the -u file, or previewed on
+	// stderr when only -names was given; stdout stays a clean, pipeable wordlist.
 	var usernameCount int
 	if *uFile != "" || *names != "" {
 		us := extract.NewUsernameSet()
@@ -352,6 +379,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			us.AddEmail(e)
 		}
 		for _, nm := range strings.Split(*names, ",") {
+			us.AddName(nm)
+		}
+		// Names discovered on the site (author bylines) become usernames too.
+		for _, nm := range authorNames {
 			us.AddName(nm)
 		}
 		list := us.Usernames()
