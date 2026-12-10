@@ -28,8 +28,8 @@ var elementsSkippedForText = map[atom.Atom]bool{
 // elementsForSignal are elements whose text is "high signal" — titles and
 // headings tend to carry the org-specific terms (product names, section names)
 // that a targeted wordlist is after. Their text is still harvested as ordinary
-// body text too; this merely also routes it into the page's Signal string, which
-// internal/score boosts.
+// body text too; this also routes it into the page's Signal string, which cmd
+// folds into the word count (so <meta keywords> and the like are harvested).
 var elementsForSignal = map[atom.Atom]bool{
 	atom.Title: true,
 	atom.H1:    true,
