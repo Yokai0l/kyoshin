@@ -113,6 +113,67 @@ func TestExtractPageSignalSkipsInertContainers(t *testing.T) {
 	}
 }
 
+func TestExtractPageHarvestsCommentsAndInlineScripts(t *testing.T) {
+	const doc = `<!doctype html><html><head>
+<script type="application/json">{"project":"bluefin","env":"staging"}</script>
+<script src="/app.js"></script>
+</head><body>
+<!-- TODO: migrate legacy KestroVault auth before Q3 -->
+<p>Ordinary copy.</p>
+<template><!-- inerttemplatecomment --><script>var x='inerttemplatestr'</script></template>
+</body></html>`
+
+	text, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inline JSON/JS string literals and HTML comment text reach signal.
+	for _, want := range []string{"bluefin", "staging", "KestroVault"} {
+		if !strings.Contains(signal, want) {
+			t.Errorf("signal missing %q; got:\n%s", want, signal)
+		}
+	}
+	// Harvested script literals and comments must NOT enter the visible body text
+	// (that would pollute phrase extraction, which reads only the body).
+	for _, bad := range []string{"bluefin", "KestroVault"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("body text should not contain harvested %q; got:\n%s", bad, text)
+		}
+	}
+	// Inert containers are still skipped, for both comments and inline scripts.
+	for _, bad := range []string{"inerttemplatecomment", "inerttemplatestr"} {
+		if strings.Contains(signal, bad) {
+			t.Errorf("inert-container content %q leaked into signal; got:\n%s", bad, signal)
+		}
+	}
+}
+
+func TestScriptStrings(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{`var a="one", b='two';`, []string{"one", "two"}},
+		{"const c=`three`;", []string{"three"}},
+		{`x="esc\"aped"`, []string{`esc"aped`}},
+		{`noStringsHere()`, nil},
+		{`"unterminated`, nil},
+		{`{"k":"v"}`, []string{"k", "v"}},
+	}
+	for _, c := range cases {
+		got := scriptStrings(c.in)
+		if len(got) != len(c.want) {
+			t.Errorf("scriptStrings(%q) = %v, want %v", c.in, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("scriptStrings(%q)[%d] = %q, want %q", c.in, i, got[i], c.want[i])
+			}
+		}
+	}
+}
+
 func TestExtractPageLinks(t *testing.T) {
 	const doc = `<html><head><base href="http://example.com/base/"></head><body>
 <a href="foo.html">rel</a>

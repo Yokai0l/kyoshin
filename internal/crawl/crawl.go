@@ -68,7 +68,7 @@ type Page struct {
 	URL     string   // the URL we requested
 	Depth   int      // link hops from the start URL
 	Text    string   // visible text, with script/style/etc. removed
-	Signal  string   // high-signal text: title, meta description/keywords/author, headings, image alt
+	Signal  string   // signal text: title, meta description/keywords/author, headings, image alt, HTML comments, inline script/JSON string literals
 	Links   []string // absolute, in-scope-agnostic links found on the page
 	Mailtos []string // raw mailto: hrefs found on the page (for email extraction)
 }

@@ -16,7 +16,9 @@ import (
 )
 
 // elementsSkippedForText are elements whose text content is not human-visible
-// page copy, so we never harvest words from inside them.
+// page copy, so we never harvest their text into the visible body. (An inline
+// <script>'s string literals are still harvested separately into the signal
+// stream — see the atom.Script case in extractPage.)
 var elementsSkippedForText = map[atom.Atom]bool{
 	atom.Script:   true,
 	atom.Style:    true,
@@ -43,8 +45,9 @@ var signalMetaNames = map[string]bool{"description": true, "keywords": true, "au
 var signalMetaProps = map[string]bool{"og:title": true, "og:description": true, "og:site_name": true}
 
 // extractPage parses HTML from r and returns the page's visible text, its
-// high-signal text (title, select meta tags, headings, image alt), and the
-// absolute, http(s)-only, fragment-stripped links discovered in <a href>.
+// signal text (title, select meta tags, headings, image alt, HTML comments, and
+// inline script/JSON string literals), and the absolute, http(s)-only,
+// fragment-stripped links discovered in <a href>.
 //
 // base is the URL the document was fetched from; relative links resolve against
 // it unless the document carries a <base href>, which (per the HTML spec) wins.
@@ -72,9 +75,6 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 	walk = func(n *html.Node, skipText, inSignal bool) {
 		switch n.Type {
 		case html.ElementNode:
-			if elementsSkippedForText[n.DataAtom] {
-				skipText = true
-			}
 			if elementsForSignal[n.DataAtom] {
 				inSignal = true
 			}
@@ -110,6 +110,29 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 						addSignal(alt)
 					}
 				}
+			case atom.Script:
+				// Inline <script> (no src) often embeds JSON/JS config whose string
+				// literals carry org-specific vocabulary — project codenames, env
+				// and service names — that a body-text dump never sees. Harvest
+				// those literals (not code identifiers) into the signal stream.
+				// Gated on the parent skipText, read BEFORE the inert override
+				// below, so a <script> inside an inert container is ignored; an
+				// external script (src=...) is never fetched, so there is nothing
+				// to read here.
+				if !skipText {
+					if _, hasSrc := attrVal(n, "src"); !hasSrc {
+						for _, lit := range scriptStrings(childText(n)) {
+							addSignal(lit)
+						}
+					}
+				}
+			}
+			// Mark this subtree inert (script/style/noscript/template/svg) only
+			// AFTER the element's own harvest above, so that harvest still sees the
+			// element's parent context rather than the override we set for its
+			// children.
+			if elementsSkippedForText[n.DataAtom] {
+				skipText = true
 			}
 		case html.TextNode:
 			if !skipText && strings.TrimSpace(n.Data) != "" {
@@ -118,6 +141,14 @@ func extractPage(base *url.URL, r io.Reader) (text, signal string, links []strin
 				if inSignal {
 					addSignal(n.Data)
 				}
+			}
+		case html.CommentNode:
+			// HTML comments (<!-- ... -->) are where developers leave internal
+			// notes: legacy system names, TODOs naming services, feature flags —
+			// prime seed vocabulary. Harvest their text unless they sit inside an
+			// inert container.
+			if !skipText && strings.TrimSpace(n.Data) != "" {
+				addSignal(n.Data)
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -163,4 +194,55 @@ func attrVal(n *html.Node, name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// childText concatenates the text of a node's direct child text nodes. For a
+// <script> element the raw script source is parsed as a single such child, so
+// this returns the inline script body.
+func childText(n *html.Node) string {
+	var b strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.TextNode {
+			b.WriteString(c.Data)
+		}
+	}
+	return b.String()
+}
+
+// scriptStrings extracts the contents of quoted string literals from JavaScript
+// or JSON source: text inside '...', "...", or `...`, with backslash escapes
+// skipped. It deliberately ignores identifiers and keywords, so generic code
+// tokens (function, return, getElementById) are not harvested — only the string
+// values, which is where human-meaningful vocabulary lives. An unterminated
+// final literal is dropped.
+func scriptStrings(src string) []string {
+	var out []string
+	var b strings.Builder
+	var quote rune
+	inStr, esc := false, false
+	for _, r := range src {
+		if inStr {
+			switch {
+			case esc:
+				esc = false
+				b.WriteRune(r)
+			case r == '\\':
+				esc = true
+			case r == quote:
+				if b.Len() > 0 {
+					out = append(out, b.String())
+				}
+				b.Reset()
+				inStr = false
+			default:
+				b.WriteRune(r)
+			}
+			continue
+		}
+		if r == '"' || r == '\'' || r == '`' {
+			inStr, quote, esc = true, r, false
+			b.Reset()
+		}
+	}
+	return out
 }
