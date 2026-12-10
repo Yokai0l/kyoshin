@@ -7,6 +7,7 @@ package crawl
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/xml"
 	"io"
@@ -24,6 +25,13 @@ const (
 	// maxSitemapIndexFetches caps how many child sitemaps a <sitemapindex> pulls,
 	// bounding the request fan-out of this one feature.
 	maxSitemapIndexFetches = 50
+	// maxSitemapDocs caps the TOTAL sitemap documents fetched in one crawl —
+	// robots.txt Sitemap: directives, the conventional /sitemap.xml and
+	// sitemap-index children combined. Without it a robots.txt listing tens of
+	// thousands of Sitemap: lines (robots.txt is capped at maxRobotsBytes, not by
+	// line count) would turn into that many HTTP requests, none counted against
+	// maxSitemapIndexFetches (which bounds index children only).
+	maxSitemapDocs = 100
 )
 
 // sitemapSeeds returns in-scope page URLs discovered from the start host's
@@ -62,13 +70,18 @@ func (c *Crawler) sitemapSeeds(ctx context.Context) []string {
 	conventional.RawQuery = ""
 	docs = append(docs, conventional.String())
 
-	indexFetches := 0
+	indexFetches, docFetches := 0, 0
 	readDoc := func(docURL string) {
+		docBase, err := url.Parse(docURL)
+		if err != nil {
+			return
+		}
+		docFetches++
 		body, ok := c.getBytes(ctx, docURL, maxSitemapBytes)
 		if !ok {
 			return
 		}
-		locs, isIndex := parseSitemapLocs(bytes.NewReader(body))
+		locs, isIndex := parseSitemapLocs(bytes.NewReader(maybeGunzip(body)))
 		if !isIndex {
 			for _, loc := range locs {
 				addPage(loc)
@@ -76,16 +89,25 @@ func (c *Crawler) sitemapSeeds(ctx context.Context) []string {
 			return
 		}
 		// A sitemap index points at child sitemaps; fetch them one level deep.
+		// Each child URL is resolved against this document and scope-checked
+		// BEFORE it is fetched: a hostile index must not make the crawler GET an
+		// off-scope host (an SSRF that would also leak the target's configured
+		// headers off-origin).
 		for _, sub := range locs {
-			if indexFetches >= maxSitemapIndexFetches || len(out) >= maxSitemapURLs {
+			if indexFetches >= maxSitemapIndexFetches || docFetches >= maxSitemapDocs || len(out) >= maxSitemapURLs {
 				break
 			}
+			subAbs := c.inScopeDoc(docBase, sub)
+			if subAbs == "" {
+				continue
+			}
 			indexFetches++
-			subBody, ok := c.getBytes(ctx, sub, maxSitemapBytes)
+			docFetches++
+			subBody, ok := c.getBytes(ctx, subAbs, maxSitemapBytes)
 			if !ok {
 				continue
 			}
-			subLocs, _ := parseSitemapLocs(bytes.NewReader(subBody))
+			subLocs, _ := parseSitemapLocs(bytes.NewReader(maybeGunzip(subBody)))
 			for _, loc := range subLocs {
 				addPage(loc)
 			}
@@ -94,22 +116,59 @@ func (c *Crawler) sitemapSeeds(ctx context.Context) []string {
 
 	docsSeen := make(map[string]struct{})
 	for _, d := range docs {
+		if docFetches >= maxSitemapDocs || len(out) >= maxSitemapURLs {
+			break
+		}
 		if _, dup := docsSeen[d]; dup {
 			continue
 		}
 		docsSeen[d] = struct{}{}
 		readDoc(d)
-		if len(out) >= maxSitemapURLs {
-			break
-		}
+	}
+	return out
+}
+
+// inScopeDoc resolves ref against base and returns the absolute URL only if it
+// is in crawl scope, else "". It gates sitemap DOCUMENT fetches (robots.txt
+// Sitemap: directives and sitemap-index children) so a hostile or compromised
+// sitemap cannot steer the crawler into fetching an arbitrary host — a
+// scope-escape / SSRF that would also carry the target's User-Agent and any
+// -H headers off-origin. (Page URLs go through addPage, which scope-checks too.)
+func (c *Crawler) inScopeDoc(base *url.URL, ref string) string {
+	abs := resolveLink(base, ref)
+	if abs == "" || !c.scope.inScope(abs) {
+		return ""
+	}
+	return abs
+}
+
+// maybeGunzip transparently decompresses a gzip-encoded sitemap (the common
+// .xml.gz case: served as content, not transfer-encoding, so the HTTP client
+// does not auto-decompress it). Non-gzip input and any decompression error fall
+// back to the original bytes, so a mislabelled body is still parsed as-is.
+func maybeGunzip(b []byte) []byte {
+	if len(b) < 2 || b[0] != 0x1f || b[1] != 0x8b {
+		return b
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return b
+	}
+	defer func() { _ = zr.Close() }()
+	out, err := io.ReadAll(io.LimitReader(zr, maxSitemapBytes))
+	if err != nil || len(out) == 0 {
+		return b
 	}
 	return out
 }
 
 // robotsSitemapDirectives fetches the start host's robots.txt and returns the
-// absolute URLs on its "Sitemap:" lines (case-insensitive key). This reads
-// robots.txt only for its sitemap hints; it does NOT enforce Disallow rules —
-// that is the separate, opt-in job of cfg.RespectRobots. Errors yield nothing.
+// in-scope sitemap URLs on its "Sitemap:" lines (case-insensitive key). Each
+// value is resolved against the robots.txt URL (so a relative directive works)
+// and scope-checked, so an off-host directive is dropped before it is ever
+// fetched. This reads robots.txt only for its sitemap hints; it does NOT enforce
+// Disallow rules — that is the separate, opt-in job of cfg.RespectRobots. Errors
+// yield nothing.
 func (c *Crawler) robotsSitemapDirectives(ctx context.Context, start *url.URL) []string {
 	ru := *start
 	ru.Path = "/robots.txt"
@@ -125,8 +184,12 @@ func (c *Crawler) robotsSitemapDirectives(ctx context.Context, start *url.URL) [
 		if len(line) < len(key) || !strings.EqualFold(line[:len(key)], key) {
 			continue
 		}
-		if v := strings.TrimSpace(line[len(key):]); v != "" {
-			out = append(out, v)
+		v := strings.TrimSpace(line[len(key):])
+		if v == "" {
+			continue
+		}
+		if abs := c.inScopeDoc(&ru, v); abs != "" {
+			out = append(out, abs)
 		}
 	}
 	return out

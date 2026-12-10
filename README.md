@@ -103,7 +103,7 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-top` | `0` | Keep at most N words after ordering and exclusion (`0` = all) |
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
 | `-u` | — | Write candidate usernames (from email local-parts, author bylines and `-names`) to this file |
-| `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
+| `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`); these names are also removed from the wordlist |
 | `-phrases` | `0` | Also extract N-word phrases (n-grams); N must be `≥ 2`; `0` = off |
 | `-p` | — | Write phrases to this file (otherwise a top-20 stderr preview); implies `-phrases 2` |
 | `-mutate` | `false` | Expand the wordlist with simple mutations (years, leetspeak, capitalization, `!`/`123`) |
@@ -191,13 +191,17 @@ Usernames are opt-in — a default run is unchanged — and, like emails, go to
 their file or an stderr preview, never to stdout, so the piped wordlist stays
 clean.
 
-**Author bylines route to usernames, not the wordlist.** Names found in
-`<meta name="author">` (and any you pass with `-names`) are expanded into
-username formats *and* their tokens are removed from the wordlist: a byline
-surname like `okafor` is weak wordlist material but a strong username guess, so
-it belongs on the username list rather than buried in the wordlist. (A name
-token that coincides with the force-kept company label is still kept in the
-wordlist.)
+**Author bylines become username candidates.** Names found in
+`<meta name="author">` are expanded into the same username formats — the people
+who work on a site are strong login guesses. Author bylines are *additive*: they
+feed the username list but are **not** removed from the wordlist, because author
+meta is often a brand or team ("Acme Corp") rather than a person, and dropping it
+could quietly delete a distinctive brand token (especially on an IP/localhost
+target, where there is no registered domain to force-keep). Only the names you
+pass explicitly with `-names` are removed from the wordlist — a byline surname
+like `okafor` is better as a username guess than buried in the wordlist, and
+`-names` is the unambiguous "these are people" signal that makes that removal
+safe and intentional.
 
 ## Phrases (`-phrases`)
 

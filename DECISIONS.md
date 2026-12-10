@@ -703,3 +703,57 @@ A round of coverage/quality work driven by gaps found while demoing v0.6.0.
   (articles/prepositions/conjunctions/pronouns/auxiliaries only) — grammatical
   glue that is never a desirable phrase anchor. Interior function words are kept
   ("cash on delivery"). `IsStopword` now serves only the `-common` override.
+
+### v0.7.0 adversarial review — remediation
+
+A three-reviewer adversarial pass (parser / sitemap / name-routing+phrases) over
+the v0.6.0..HEAD diff found the parser clean and surfaced the following, all
+fixed before tagging:
+
+- **Name routing redesigned (2 regressions).** The first cut subtracted ALL
+  person tokens — author bylines included — from the wordlist. Reviewer showed
+  two regressions: (a) on an IP/localhost target `targetKeepSet` is empty, so a
+  brand in `<meta name="author">` ("Swiftsort Team") had "swiftsort" silently
+  dropped — the force-keep that was supposed to protect it does nothing there;
+  (b) author tokens were dropped even when no usernames were emitted (`-u`/`-names`
+  absent), i.e. routed to nowhere — data loss in the default run. Fix: author
+  bylines are now PURELY ADDITIVE to usernames and are never subtracted from the
+  wordlist; only the explicit `-names` tokens are removed (and they are always
+  also emitted as usernames). The removal is now always operator-driven, so it
+  can never surprise. A byline surname left in the wordlist is defensible
+  material anyway.
+- **Sitemap scope-escape / SSRF (important).** Only PAGE URLs were scope-checked
+  (in addPage). The sitemap DOCUMENT fetches were not: a `Sitemap:` directive in
+  robots.txt, and a `<sitemapindex>` child `<loc>`, were fetched verbatim — so a
+  hostile or compromised sitemap could make cobweb GET an arbitrary host
+  (169.254.169.254, an internal admin box, an attacker collector), carrying the
+  target's configured User-Agent and `-H` headers (e.g. Authorization/Cookie)
+  off-origin. Fix: a new `inScopeDoc` resolves every directive/child URL against
+  its document base and scope-checks it BEFORE fetching; off-scope docs are
+  dropped. Resolving against the base also fixes relative `Sitemap:` directives
+  and relative child locs for free. Locked by a regression test that points
+  robots.txt + a sitemap index at an off-host (localhost-aliased) server and
+  asserts its hit counter stays zero — verified to fail (2 fetches) without the
+  gate.
+- **Sitemap document fan-out bounded (important).** `maxSitemapIndexFetches`
+  bounded only index children; the number of top-level `Sitemap:` documents was
+  unbounded (robots.txt is capped by bytes, not line count), so a crafted
+  robots.txt of ~50k Sitemap: lines meant ~50k fetches. Added `maxSitemapDocs`
+  (100) as a single total-document-fetch budget across robots directives, the
+  conventional /sitemap.xml, and index children.
+- **Gzipped sitemaps (minor, fixed).** `.xml.gz` sitemaps are served as gzip
+  CONTENT (not transfer-encoding), so the HTTP client does not auto-decompress
+  them and the XML parser saw raw gzip → zero seeds. Added `maybeGunzip` (magic
+  byte sniff, bounded, falls back to raw bytes on any error) in front of the
+  parser. This is a common real-world case.
+- **Phrase edge list (minor, fixed).** `functionWords` was missing the core
+  preposition "for" plus the determiner/quantifier class; added
+  `for`/`all`/`any`/`some`/`more`/`most`/`each`/`every`/`either`/`neither`/`such`/`same`
+  and `here`, so edge padding like "apply for", "more info", "all rights" is
+  trimmed. No content word was misclassified as a function word.
+
+Deferred (noted, not fixed): sitemap `<loc>` scope is port-blind (pre-existing
+in scope.go `inScope`, which compares host only — affects all links, not just
+sitemaps; same-host other-port is normally in scope for a host engagement), and
+non-UTF-8-declared sitemaps fail (CharsetReader is nil; sitemaps.org mandates
+UTF-8, so impact is negligible).

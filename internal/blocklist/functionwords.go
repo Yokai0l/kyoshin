@@ -9,11 +9,12 @@ import "strings"
 const functionWordList = `
 a an the
 and or but nor so yet
-of to in on at by with from as into onto upon about above below under over between through before after during without within out up down off near per via
+of to for in on at by with from as into onto upon about above below under over between through before after during without within out up down off near per via
 i me my mine we us our ours you your yours he him his she her hers it its they them their theirs
 this that these those who whom whose which what
+all any some more most each every either neither such same
 is am are was were be been being do does did have has had having will would shall should can could may might must
-not no if than then there
+not no if than then there here
 `
 
 // functionWords is a small, curated set of pure grammatical words, used to trim

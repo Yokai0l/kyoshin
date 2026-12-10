@@ -282,40 +282,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	counts := counter.Counts()
 	found := emails.Emails()
 
-	// Person names found on the site (<meta name="author">) and any names passed
-	// with -names are routed to usernames, not left in the wordlist: a byline
-	// surname is weak wordlist material but a strong username guess. Collect the
-	// raw names (for username derivation) and the set of their lowercased tokens
-	// (to subtract from the wordlist).
+	// Author bylines found on the site (<meta name="author">) are added to the
+	// username candidates below — people who work there are strong login guesses.
+	// They are deliberately NOT subtracted from the wordlist: author meta is
+	// frequently a brand or team ("Acme Corp", "Swiftsort Team"), not a person,
+	// and on an IP/localhost target (where targetKeepSet is empty and the
+	// force-keep cannot protect it) subtracting it would quietly drop a
+	// distinctive brand token. A byline surname left in the wordlist is defensible
+	// material anyway. Only names the operator supplies with -names — an explicit
+	// "these are people" signal — are removed from the wordlist (and also emitted
+	// as usernames), so the removal is always deliberate and never a surprise.
 	var authorNames []string
 	for i := range result.Pages {
 		authorNames = append(authorNames, result.Pages[i].Authors...)
 	}
-	personTokens := make(map[string]bool)
-	addPersonTokens := func(name string) {
-		for _, tok := range extract.Tokenize(name) {
-			personTokens[strings.ToLower(tok)] = true
-		}
-	}
-	for _, n := range authorNames {
-		addPersonTokens(n)
-	}
+	nameTokens := make(map[string]bool)
 	for _, n := range strings.Split(*names, ",") {
-		addPersonTokens(n)
+		for _, tok := range extract.Tokenize(n) {
+			nameTokens[strings.ToLower(tok)] = true
+		}
 	}
 
 	// Drop generic words: anything in the common-words blocklist, plus the
-	// person-name tokens above, is removed — so what remains is the site's own
+	// explicit -names tokens, is removed — so what remains is the site's own
 	// vocabulary. The target's own host labels are force-kept, so a company whose
-	// name is itself a common word ("apple", "shell") — or happens to match a
-	// byline token — is never filtered away.
+	// name is itself a common word ("apple", "shell") is never filtered away.
 	keep := targetKeepSet(startURL)
 	for w := range counts {
 		lw := strings.ToLower(w)
 		if keep[lw] {
 			continue
 		}
-		if isCommon(w) || personTokens[lw] {
+		if isCommon(w) || nameTokens[lw] {
 			delete(counts, w)
 		}
 	}

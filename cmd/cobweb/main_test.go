@@ -477,7 +477,7 @@ func TestRunCustomCommonList(t *testing.T) {
 	}
 }
 
-func TestRunRoutesAuthorNamesToUsernames(t *testing.T) {
+func TestRunAuthorBylinesBecomeUsernames(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		// A byline author whose surname also appears in the body, plus distinctive
@@ -496,18 +496,7 @@ func TestRunRoutesAuthorNamesToUsernames(t *testing.T) {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 
-	// The byline name tokens are routed OUT of the wordlist.
-	lines := wordLines(out.String())
-	for _, bad := range []string{"jane", "okafor"} {
-		if lineIndex(lines, bad) >= 0 {
-			t.Errorf("person-name token %q should leave the wordlist; got:\n%s", bad, out.String())
-		}
-	}
-	// Distinctive site words still survive.
-	if lineIndex(lines, "swiftsort") < 0 {
-		t.Errorf("distinctive word \"swiftsort\" should remain; got:\n%s", out.String())
-	}
-	// ...and the name is derived INTO usernames.
+	// The byline is derived INTO the username candidates.
 	ub, err := os.ReadFile(uFile)
 	if err != nil {
 		t.Fatal(err)
@@ -516,6 +505,17 @@ func TestRunRoutesAuthorNamesToUsernames(t *testing.T) {
 		if !strings.Contains(string(ub), want) {
 			t.Errorf("usernames missing %q; got:\n%s", want, string(ub))
 		}
+	}
+	// ...but author meta is a weak "person" signal (often a brand/team), so it is
+	// NOT subtracted from the wordlist. This matters most on this IP target, where
+	// targetKeepSet is empty and a force-keep could not protect a brand token — so
+	// the byline surname must still appear in the wordlist. Only -names removes.
+	lines := wordLines(out.String())
+	if lineIndex(lines, "okafor") < 0 {
+		t.Errorf("author byline token \"okafor\" must remain in the wordlist (not auto-dropped); got:\n%s", out.String())
+	}
+	if lineIndex(lines, "swiftsort") < 0 {
+		t.Errorf("distinctive word \"swiftsort\" should remain; got:\n%s", out.String())
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -210,6 +211,68 @@ func TestCrawlSitemapSeedsOrphanPages(t *testing.T) {
 	off := runCrawl(t, Config{StartURL: srv.URL, Depth: 1, Workers: 4, Scope: ScopeDomain})
 	if has(off.URLs(), "/orphan-a") || has(off.URLs(), "/orphan-c") {
 		t.Errorf("sitemap off: orphan pages should not be crawled; got %v", off.URLs())
+	}
+}
+
+// TestCrawlSitemapDoesNotFetchOutOfScopeDocs locks the scope-escape / SSRF fix:
+// a sitemap DOCUMENT (a robots.txt Sitemap: directive, or a sitemap-index
+// child) that points off-scope must never be fetched, since such a fetch would
+// also carry the target's User-Agent and -H headers off-origin.
+func TestCrawlSitemapDoesNotFetchOutOfScopeDocs(t *testing.T) {
+	// An "evil" server reached by a DIFFERENT host string than the target
+	// (localhost vs the target's 127.0.0.1) stands in for an attacker-controlled
+	// sitemap document. A correct crawler never fetches it, so its counter is 0.
+	var evilHits int32
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&evilHits, 1)
+		w.Header().Set("Content-Type", "application/xml")
+		io.WriteString(w, `<?xml version="1.0"?><urlset><url><loc>http://evil.invalid/x</loc></url></urlset>`)
+	}))
+	defer evil.Close()
+	evilDoc := strings.Replace(evil.URL, "127.0.0.1", "localhost", 1) + "/evil.xml"
+
+	h := func(w http.ResponseWriter, r *http.Request) {
+		base := "http://" + r.Host
+		switch r.URL.Path {
+		case "/robots.txt":
+			// An off-scope Sitemap: directive (must be ignored) + an in-scope one.
+			fmt.Fprintf(w, "User-agent: *\nSitemap: %s\nSitemap: %s/sitemap.xml\n", evilDoc, base)
+		case "/sitemap.xml":
+			// A sitemap INDEX: an off-scope child (must not be fetched) + in-scope.
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>%s</loc></sitemap>
+  <sitemap><loc>%s/sitemap-child.xml</loc></sitemap>
+</sitemapindex>`, evilDoc, base)
+		case "/sitemap-child.xml":
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?>
+<urlset><url><loc>%s/orphan-ok</loc></url></urlset>`, base)
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><body>home</body></html>`)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	res := runCrawl(t, Config{StartURL: srv.URL, Depth: 1, Workers: 4, Scope: ScopeDomain, Sitemap: true})
+
+	if n := atomic.LoadInt32(&evilHits); n != 0 {
+		t.Errorf("out-of-scope sitemap document was fetched %d time(s) (scope escape / SSRF)", n)
+	}
+	okSeen := false
+	for _, u := range res.URLs() {
+		if strings.HasSuffix(u, "/orphan-ok") {
+			okSeen = true
+		}
+		if strings.Contains(u, "evil") || strings.Contains(u, "localhost") {
+			t.Errorf("out-of-scope URL was crawled: %q", u)
+		}
+	}
+	if !okSeen {
+		t.Errorf("in-scope orphan via the sitemap index should still be crawled; got %v", res.URLs())
 	}
 }
 
