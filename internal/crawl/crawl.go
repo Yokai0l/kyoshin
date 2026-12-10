@@ -68,6 +68,7 @@ type Page struct {
 	URL     string   // the URL we requested
 	Depth   int      // link hops from the start URL
 	Text    string   // visible text, with script/style/etc. removed
+	Signal  string   // high-signal text: title, meta description/keywords/author, headings, image alt
 	Links   []string // absolute, in-scope-agnostic links found on the page
 	Mailtos []string // raw mailto: hrefs found on the page (for email extraction)
 }
@@ -358,11 +359,12 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 
 	// Resolve links against the final URL, after any in-scope redirects.
 	base := resp.Request.URL
-	text, links, mailtos, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
+	text, signal, links, mailtos, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return p, fmt.Errorf("parse %s: %w", it.url, err)
 	}
 	p.Text = text
+	p.Signal = signal
 	p.Links = links
 	p.Mailtos = mailtos
 	return p, nil

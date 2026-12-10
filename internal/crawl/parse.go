@@ -25,30 +25,58 @@ var elementsSkippedForText = map[atom.Atom]bool{
 	atom.Svg:      true,
 }
 
-// extractPage parses HTML from r and returns the page's visible text and the
+// elementsForSignal are elements whose text is "high signal" — titles and
+// headings tend to carry the org-specific terms (product names, section names)
+// that a targeted wordlist is after. Their text is still harvested as ordinary
+// body text too; this merely also routes it into the page's Signal string, which
+// internal/score boosts.
+var elementsForSignal = map[atom.Atom]bool{
+	atom.Title: true,
+	atom.H1:    true,
+	atom.H2:    true,
+	atom.H3:    true,
+}
+
+// signalMetaNames and signalMetaProps select the <meta> tags whose content is
+// worth harvesting: author/description/keywords and the OpenGraph title/site.
+var signalMetaNames = map[string]bool{"description": true, "keywords": true, "author": true}
+var signalMetaProps = map[string]bool{"og:title": true, "og:description": true, "og:site_name": true}
+
+// extractPage parses HTML from r and returns the page's visible text, its
+// high-signal text (title, select meta tags, headings, image alt), and the
 // absolute, http(s)-only, fragment-stripped links discovered in <a href>.
 //
 // base is the URL the document was fetched from; relative links resolve against
 // it unless the document carries a <base href>, which (per the HTML spec) wins.
 // Links are de-duplicated within the page to keep the frontier tidy.
-func extractPage(base *url.URL, r io.Reader) (text string, links []string, mailtos []string, err error) {
+func extractPage(base *url.URL, r io.Reader) (text, signal string, links []string, mailtos []string, err error) {
 	doc, err := html.Parse(r)
 	if err != nil {
-		return "", nil, nil, err
+		return "", "", nil, nil, err
 	}
 
 	var (
 		raw      []string // raw href strings, resolved after the walk
 		baseHref *url.URL // effective <base href>, if the document sets one
 		sb       strings.Builder
+		sig      strings.Builder
 	)
+	addSignal := func(s string) {
+		if strings.TrimSpace(s) != "" {
+			sig.WriteString(s)
+			sig.WriteByte('\n')
+		}
+	}
 
-	var walk func(n *html.Node, skipText bool)
-	walk = func(n *html.Node, skipText bool) {
+	var walk func(n *html.Node, skipText, inSignal bool)
+	walk = func(n *html.Node, skipText, inSignal bool) {
 		switch n.Type {
 		case html.ElementNode:
 			if elementsSkippedForText[n.DataAtom] {
 				skipText = true
+			}
+			if elementsForSignal[n.DataAtom] {
+				inSignal = true
 			}
 			switch n.DataAtom {
 			case atom.A:
@@ -63,18 +91,34 @@ func extractPage(base *url.URL, r io.Reader) (text string, links []string, mailt
 						}
 					}
 				}
+			case atom.Meta:
+				name, _ := attrVal(n, "name")
+				prop, _ := attrVal(n, "property")
+				if signalMetaNames[strings.ToLower(strings.TrimSpace(name))] ||
+					signalMetaProps[strings.ToLower(strings.TrimSpace(prop))] {
+					if content, ok := attrVal(n, "content"); ok {
+						addSignal(content)
+					}
+				}
+			case atom.Img:
+				if alt, ok := attrVal(n, "alt"); ok {
+					addSignal(alt)
+				}
 			}
 		case html.TextNode:
 			if !skipText && strings.TrimSpace(n.Data) != "" {
 				sb.WriteString(n.Data)
 				sb.WriteByte('\n')
+				if inSignal {
+					addSignal(n.Data)
+				}
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c, skipText)
+			walk(c, skipText, inSignal)
 		}
 	}
-	walk(doc, false)
+	walk(doc, false, false)
 
 	eff := base
 	if baseHref != nil {
@@ -96,7 +140,7 @@ func extractPage(base *url.URL, r io.Reader) (text string, links []string, mailt
 		seen[abs] = struct{}{}
 		links = append(links, abs)
 	}
-	return sb.String(), links, mailtos, nil
+	return sb.String(), sig.String(), links, mailtos, nil
 }
 
 // isMailtoHref reports whether href is a mailto: link (case-insensitive scheme).

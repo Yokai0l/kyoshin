@@ -424,14 +424,15 @@ func expandOrdered(words []string, counts map[string]int, opts mutate.Options) (
 	return out, outCounts
 }
 
-// signalTokens returns the high-signal tokens for a page. For now that is the
-// words in its URL path, which often carry product and section names
-// (/products/swiftsort -> "swiftsort"); internal/score boosts these in the
-// ranking. Title, meta and heading extraction is added in a later stage.
+// signalTokens returns the high-signal tokens for a page: the words of its
+// structural text (title, select meta tags, headings, image alt — collected by
+// the crawler into Page.Signal) plus the words in its URL path, which often
+// carry product and section names (/products/swiftsort -> "swiftsort").
+// internal/score boosts these in the ranking.
 func signalTokens(p *crawl.Page, opts extract.Options) []string {
-	u, err := url.Parse(p.URL)
-	if err != nil {
-		return nil
+	toks := extract.Filter(p.Signal, opts)
+	if u, err := url.Parse(p.URL); err == nil {
+		toks = append(toks, extract.Filter(strings.ReplaceAll(u.Path, "/", " "), opts)...)
 	}
-	return extract.Filter(strings.ReplaceAll(u.Path, "/", " "), opts)
+	return toks
 }

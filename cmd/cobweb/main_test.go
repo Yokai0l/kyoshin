@@ -397,6 +397,36 @@ func TestRunSignalMutateCuratesThenMutates(t *testing.T) {
 	}
 }
 
+func TestRunSignalHarvestsMetaKeywords(t *testing.T) {
+	// "zephyrcodename" lives only in a meta keywords tag — never in the visible
+	// body — so body-only harvesting (freq) misses it, while signal mode picks
+	// it up as high-signal structural vocabulary.
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><head>`+
+			`<meta name="keywords" content="zephyrcodename">`+
+			`</head><body>widget widget gadget</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var freqOut, freqErr strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", srv.URL}, &freqOut, &freqErr); code != 0 {
+		t.Fatalf("freq exit = %d; stderr:\n%s", code, freqErr.String())
+	}
+	if strings.Contains(freqOut.String(), "zephyrcodename") {
+		t.Errorf("freq mode should not see the meta-only keyword; got:\n%s", freqOut.String())
+	}
+
+	var sigOut, sigErr strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", "-sort", "signal", srv.URL}, &sigOut, &sigErr); code != 0 {
+		t.Fatalf("signal exit = %d; stderr:\n%s", code, sigErr.String())
+	}
+	if !strings.Contains(sigOut.String(), "zephyrcodename") {
+		t.Errorf("signal mode should harvest the meta keyword; got:\n%s", sigOut.String())
+	}
+}
+
 func TestRunRespectsRobotsFlag(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/robots.txt" {

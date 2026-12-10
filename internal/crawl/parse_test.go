@@ -31,7 +31,7 @@ func TestExtractPageText(t *testing.T) {
 <body><h1>Acme Widgets</h1><p>Durable gadgets for everyone.</p>
 <noscript>please enable javascript</noscript></body></html>`
 
-	text, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	text, _, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,47 @@ func TestExtractPageText(t *testing.T) {
 	}
 }
 
+func TestExtractPageSignal(t *testing.T) {
+	const doc = `<!doctype html><html><head>
+<title>Palletizer Pro</title>
+<meta name="description" content="The Swiftsort conveyor">
+<meta name="keywords" content="logistics, codename-zephyr">
+<meta name="author" content="Jane Roe">
+<meta property="og:site_name" content="AcmeCorp">
+<meta name="viewport" content="width=device-width">
+</head><body>
+<h1>Gadgetron</h1><h2>Subsystems</h2><h4>Fine Print</h4>
+<img src="x.png" alt="widget diagram">
+<p>Ordinary body copy here.</p>
+</body></html>`
+
+	text, signal, _, _, err := extractPage(mustURL(t, "http://example.com/"), strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// High-signal tokens land in signal: title, description/keywords/author/og
+	// content, h1-h3 text, and image alt.
+	for _, want := range []string{
+		"Palletizer Pro", "Swiftsort conveyor", "codename-zephyr",
+		"Jane Roe", "AcmeCorp", "Gadgetron", "Subsystems", "widget diagram",
+	} {
+		if !strings.Contains(signal, want) {
+			t.Errorf("signal missing %q; got:\n%s", want, signal)
+		}
+	}
+	// Not high-signal: ordinary body copy, the viewport meta, and deep headings.
+	for _, bad := range []string{"Ordinary body copy", "device-width", "Fine Print"} {
+		if strings.Contains(signal, bad) {
+			t.Errorf("signal should not contain %q; got:\n%s", bad, signal)
+		}
+	}
+	// The body text still contains the visible copy and headings (signal is
+	// additive, it does not remove anything from the main text).
+	if !strings.Contains(text, "Ordinary body copy") || !strings.Contains(text, "Gadgetron") {
+		t.Errorf("body text should still carry visible copy and headings; got:\n%s", text)
+	}
+}
+
 func TestExtractPageLinks(t *testing.T) {
 	const doc = `<html><head><base href="http://example.com/base/"></head><body>
 <a href="foo.html">rel</a>
@@ -57,7 +98,7 @@ func TestExtractPageLinks(t *testing.T) {
 <a href="javascript:void(0)">js</a>
 </body></html>`
 
-	_, links, mailtos, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
+	_, _, links, mailtos, err := extractPage(mustURL(t, "http://example.com/page.html"), strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
