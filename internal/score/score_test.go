@@ -80,7 +80,7 @@ func TestRankCountIsTotalFrequency(t *testing.T) {
 }
 
 func TestIsStopword(t *testing.T) {
-	for _, w := range []string{"the", "The", "CONTACT", "privacy"} {
+	for _, w := range []string{"the", "The", "CONTACT", "privacy", "html", "PNG"} {
 		if !IsStopword(w) {
 			t.Errorf("IsStopword(%q) = false, want true", w)
 		}

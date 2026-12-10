@@ -210,3 +210,26 @@ directions
 hours
 company
 copyrighted
+
+# --- file extensions / web asset noise (often leak in via URL slugs) ---
+html
+htm
+php
+asp
+aspx
+jsp
+cgi
+css
+png
+jpg
+jpeg
+gif
+svg
+ico
+pdf
+xml
+rss
+json
+woff
+ttf
+eot
