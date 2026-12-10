@@ -29,7 +29,7 @@ import (
 	"github.com/Yokai0l/cobweb/internal/score"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -77,7 +77,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		workers  = fs.Int("workers", 10, "number of concurrent fetchers")
 		delay    = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
 		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
-		ua       = fs.String("ua", "cobweb/0.4", "User-Agent header")
+		ua       = fs.String("ua", "cobweb/0.5", "User-Agent header")
 		scopeStr = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy    = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")

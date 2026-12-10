@@ -100,6 +100,8 @@ cobweb -depth 3 -sort signal https://lab.example | hashcat -a 0 -m 0 hashes.txt 
 | `-count` | `false` | Prefix each word with its frequency (for inspection, not piping) |
 | `-u` | — | Write candidate usernames (from email local-parts and `-names`) to this file |
 | `-names` | — | Comma-separated real names to expand into usernames (`first.last`, `flast`, `f.last`, `firstl`) |
+| `-phrases` | `0` | Also extract N-word phrases (n-grams); N must be `≥ 2`; `0` = off |
+| `-p` | — | Write phrases to this file (otherwise a top-20 stderr preview); implies `-phrases 2` |
 | `-mutate` | `false` | Expand the wordlist with simple mutations (years, leetspeak, capitalization, `!`/`123`) |
 | `-years` | — | When mutating, years to append: range `2019-2026` or list `2023,2024` (default: the last ~10 years) |
 
@@ -178,6 +180,35 @@ Usernames are opt-in — a default run is unchanged — and, like emails, go to
 their file or an stderr preview, never to stdout, so the piped wordlist stays
 clean.
 
+## Phrases (`-phrases`)
+
+People base passwords on multi-word terms too — product names, taglines, team
+names — which the single-word wordlist splits apart. `-phrases N` also extracts
+every run of `N` consecutive words (an *n-gram*), frequency-ordered, so the real
+recurring terms rise to the top:
+
+```sh
+cobweb -depth 2 -lower -phrases 2 -p phrases.txt https://lab.example
+# phrases.txt (most frequent first):
+#   swift sort
+#   palletizer robotics
+#   sort conveyor
+#   ...
+```
+
+A cracker can then concatenate or re-case them (`swift sort` → `swiftsort`,
+`SwiftSort2024!`). Details:
+
+- Phrases form only from consecutive words **within one text run** (the crawler
+  separates text nodes with newlines), so a phrase never bridges two unrelated
+  elements. The trade-off is that a phrase split by an inline tag
+  (`<p>Visit <a>SwiftSort</a></p>`) is not captured — avoiding cross-element
+  junk is worth more than catching those.
+- Groups made **entirely of stopwords** (`of the`, `to the`) are dropped.
+- Like emails and usernames, phrases are a **separate stream**: the `-p` file or
+  a top-20 stderr preview, never the stdout wordlist. `-p` alone implies
+  `-phrases 2`; `-phrases 1` is rejected (that is just the wordlist).
+
 ## Respecting robots.txt (`-robots`)
 
 By default `cobweb` **ignores** `robots.txt`. That is deliberate: `robots.txt`
@@ -204,9 +235,10 @@ test. `Crawl-delay` is not honoured — use `-delay` for pacing. See
 
 **Not [CeWL](https://github.com/digininja/CeWL) / CeWLeR.** CeWL (Ruby) and
 CeWLeR (Python) are the established wordlist crawlers. Like them, `cobweb`
-harvests words; **unlike** them it can *rank* the result by distinctiveness and
-subtract a baseline (`-sort signal`, `-exclude`) instead of only dumping every
-unique word — see [Smart selection](#smart-selection-distinctiveness-ranking).
+harvests words and multi-word phrases (`-phrases`, as CeWL's `--groups` does);
+**unlike** them it can *rank* the result by distinctiveness and subtract a
+baseline (`-sort signal`, `-exclude`) instead of only dumping every unique word
+— see [Smart selection](#smart-selection-distinctiveness-ranking).
 It is also a single static binary you can drop on any box with no Ruby or Python
 runtime, cross-compiling to any target in one command. A finished Go crawler
 also exists ([`cyclone-github/spider`](https://github.com/cyclone-github/spider));
@@ -256,11 +288,12 @@ security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.4.0`. Implemented and tested: v1 (crawl, word/email
+Early development, `v0.5.0`. Implemented and tested: v1 (crawl, word/email
 extraction, output); the v1.1 additions — username derivation (`-u`/`-names`)
 and optional mutation (`-mutate`); optional `robots.txt` support (`-robots`);
-and the smart-selection layer — distinctiveness ranking (`-sort signal`),
-baseline subtraction (`-exclude`) and top-N (`-top`).
+the smart-selection layer — distinctiveness ranking (`-sort signal`), baseline
+subtraction (`-exclude`) and top-N (`-top`); and multi-word phrase extraction
+(`-phrases`/`-p`).
 
 ## License
 

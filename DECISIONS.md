@@ -507,3 +507,42 @@ context → options → choice → why.
   `-exclude` were absent.
 - **Zero-value Ranker (nit).** Documented that `Ranker`'s zero value is unusable
   and `NewRanker` is required (its maps must be initialised).
+
+## 2026-12-10 — multi-word phrase extraction (internal/extract, v0.5.0)
+
+### Context: single words miss multi-word seeds
+- A single-word wordlist splits multi-word terms apart ("Swift Sort" → `swift`,
+  `sort`), but people base passwords on the whole term ("SwiftSort",
+  "SwiftSort2024!"). `-phrases N` harvests every run of N consecutive words
+  (n-grams), closing the one remaining gap versus CeWL's `--groups`.
+
+### Phrases form only within a text run
+- Options: (a) n-gram the whole page token stream (CeWL-style), accepting
+  cross-element bridges; (b) n-gram only within a single text run.
+- Chose (b): the crawler already separates text nodes with newlines, so phrases
+  are built per newline-delimited run and never bridge a footer's last word into
+  the next block's first. The trade-off is that a phrase split by an *inline* tag
+  (`<p>Visit <a>SwiftSort</a></p>`) is missed; avoiding cross-element junk is
+  worth more than catching those, and frequency ordering surfaces the real
+  recurring terms regardless. (Sentence-boundary bigrams within one paragraph,
+  e.g. "conveyor the", still occur but are rare and rank at the bottom.)
+
+### All-stopword groups dropped, via an injected predicate
+- Phrases made entirely of stopwords ("of the", "to the") are useless and would
+  otherwise be the highest-frequency phrases on any site. They are dropped — but
+  the rule lives in cmd (`phraseKeep`, built on `score.IsStopword`) and is passed
+  into `PhraseCounter` as a `keep func([]string) bool`. This keeps the low-level
+  `internal/extract` package decoupled from `internal/score` (no new import
+  edge); a phrase is kept if it has at least one content word, so "the swiftsort"
+  survives while "of the" does not. Length/number filters are deliberately not
+  applied to phrase components — the stopword drop handles the short-word junk,
+  and forcing `-min` would create false adjacencies by skipping words.
+
+### A separate stream, frequency-ordered
+- Like emails and usernames, phrases never touch the stdout wordlist: they go to
+  the `-p` file or a top-20 stderr preview, so a piped run stays clean. They are
+  ordered by frequency (reusing `output.WriteWordlist` with SortFreq) because the
+  signal here is recurrence, not within-site distinctiveness. `-p` alone implies
+  `-phrases 2`; `-phrases 1` is rejected as a misuse (that is the wordlist).
+  Built in two focused commits (extract package; CLI/output wiring), each with
+  tests and the full local gate green.
