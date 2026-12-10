@@ -428,14 +428,16 @@ func TestRunHarvestsMetaKeywords(t *testing.T) {
 func TestRunCustomCommonList(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<html><body>gizmo gadget zephyr</body></html>`)
+		// "water" is a built-in common word (in common.txt) but NOT a stopword;
+		// "the" is a function-word stopword; gizmo/gadget/zephyr are coined.
+		io.WriteString(w, `<html><body>gizmo gadget zephyr water the</body></html>`)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h))
 	defer srv.Close()
 
-	// A -common file replaces the built-in list: here it blocks "gizmo" (which
-	// the built-in list would have kept) and leaves "the"/"home" unblocked by the
-	// common half — though "zephyr"/"gadget" still survive.
+	// -common REPLACES the built-in common list (it does not add to it). This
+	// custom list blocks only "gizmo"; the built-in web-chrome/stopword set still
+	// applies on top (blocklist.IsStopword).
 	dir := t.TempDir()
 	common := filepath.Join(dir, "common.txt")
 	if err := os.WriteFile(common, []byte("gizmo\n"), 0o600); err != nil {
@@ -448,11 +450,25 @@ func TestRunCustomCommonList(t *testing.T) {
 		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
 	}
 	got := out.String()
-	if strings.Contains(got, "gizmo") {
+	lines := wordLines(got)
+	// The custom list is consulted: "gizmo" is blocked.
+	if lineIndex(lines, "gizmo") >= 0 {
 		t.Errorf("-common list should block \"gizmo\"; got:\n%s", got)
 	}
+	// The built-in common list is REPLACED, not added to: "water" is in the
+	// built-in common.txt but not in the custom list and not a stopword, so it
+	// must SURVIVE. Under a buggy add-to-built-in it would be dropped — this is
+	// the assertion that actually proves replacement.
+	if lineIndex(lines, "water") < 0 {
+		t.Errorf("-common should REPLACE the built-in list, so \"water\" must survive; got:\n%s", got)
+	}
+	// The built-in stopword set still applies on top: "the" stays blocked.
+	if lineIndex(lines, "the") >= 0 {
+		t.Errorf("function-word stopword \"the\" should stay blocked under -common; got:\n%s", got)
+	}
+	// Coined words survive either way.
 	for _, want := range []string{"gadget", "zephyr"} {
-		if !strings.Contains(got, want) {
+		if lineIndex(lines, want) < 0 {
 			t.Errorf("-common run dropped %q unexpectedly; got:\n%s", want, got)
 		}
 	}
@@ -462,19 +478,52 @@ func TestRunCustomCommonList(t *testing.T) {
 }
 
 func TestTargetKeepSet(t *testing.T) {
-	keep := targetKeepSet("http://apple.example/path")
-	if !keep["apple"] {
-		t.Errorf("want host label \"apple\" kept; got %v", keep)
+	// Only the registrable domain's leftmost label is kept — never subdomains,
+	// "www", or (multi-part) public-suffix labels.
+	cases := []struct {
+		url  string
+		keep string   // the single label expected kept
+		drop []string // labels that must NOT be kept
+	}{
+		{"http://apple.example/path", "apple", []string{"example"}},
+		{"https://www.acme.co/", "acme", []string{"www", "co"}},
+		{"https://blog.example.com", "example", []string{"blog", "com"}},
+		{"https://shop.example.co.uk", "example", []string{"shop", "co", "uk"}},
 	}
-	if keep["example"] {
-		t.Errorf("TLD label \"example\" should not be kept; got %v", keep)
+	for _, c := range cases {
+		keep := targetKeepSet(c.url)
+		if !keep[c.keep] {
+			t.Errorf("%s: want %q kept; got %v", c.url, c.keep, keep)
+		}
+		for _, d := range c.drop {
+			if keep[d] {
+				t.Errorf("%s: label %q should not be kept; got %v", c.url, d, keep)
+			}
+		}
 	}
-	keep = targetKeepSet("https://www.acme.co/")
-	if !keep["acme"] {
-		t.Errorf("want \"acme\" kept; got %v", keep)
-	}
-	if keep["www"] {
-		t.Errorf("\"www\" should be skipped; got %v", keep)
+}
+
+func TestRunRejectsEmptyCommonFile(t *testing.T) {
+	// An empty/blank/comment-only -common file is a user error, not a silent
+	// fall-back to the full built-in list.
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"empty.txt":    "",
+		"blankish.txt": "\n   \n\t\n",
+		"comment.txt":  "# only a comment, no words\n",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errb strings.Builder
+		code := run(context.Background(), []string{"-depth", "0", "-common", p, "http://example.com"}, &out, &errb)
+		if code != 2 {
+			t.Errorf("-common %s: exit = %d, want 2", name, code)
+		}
+		if !strings.Contains(errb.String(), "no words") {
+			t.Errorf("-common %s: want a \"no words\" error; got:\n%s", name, errb.String())
+		}
 	}
 }
 

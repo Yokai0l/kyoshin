@@ -626,3 +626,27 @@ bugs or regressions, and three worthwhile hardening fixes:
   the wordlist. Correct under the new philosophy — they are generic and already
   in every baseline list — and they remain non-stopwords, so phrases containing
   them still form.
+
+### What the v0.6.0 review caught
+Two adversarial reviewers (blocklist pipeline; output + tests) found no
+wrong-wordlist logic bugs, but one important edge case and some polish:
+- **Empty `-common` file silently reverted to the full built-in list** — the
+  opposite of the flag's intent, with no warning. `loadWordSet` returned nil for
+  a blank file (fine for `-exclude`, wrong for `-common`), and it did not skip
+  `#` comments, so a comment-only file became a junk non-nil set. Fixed:
+  `loadWordSet` now skips `#` lines (like the built-in parser), and an empty
+  `-common` file is a hard error instead of a silent fall-back.
+- **force-keep over-kept host labels** — the first cut kept every label except
+  `www` and the final one, so `blog.example.com` resurrected "blog" and
+  `shop.example.co.uk` kept "shop"/"co". Switched `targetKeepSet` to the
+  public-suffix list (already a dependency): it now keeps exactly the
+  registrable domain's leftmost label (the org name), nothing else.
+- **A vacuous `-common` test** — every assertion passed whether `-common`
+  replaced or merely added to the built-in list. Rewritten to assert a built-in
+  common word ("water", not a stopword) *survives* under `-common`, which only
+  holds under replace semantics.
+- Clarified the `-common` help text (the small stopword set still applies) and a
+  stale `internal/output` doc comment ("frequency/alphabetical ordering").
+- Confirmed intended, not changed: `-exclude` under `-mutate` curates the base
+  seeds (then expands), it does not filter mutated variants; this is the
+  documented curate-then-mutate model.

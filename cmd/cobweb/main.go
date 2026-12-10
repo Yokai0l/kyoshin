@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/Yokai0l/cobweb/internal/blocklist"
 	"github.com/Yokai0l/cobweb/internal/crawl"
 	"github.com/Yokai0l/cobweb/internal/extract"
@@ -92,7 +94,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		eFile = fs.String("e", "", "write collected emails to this file")
 		count = fs.Bool("count", false, "prefix each word with its frequency (for inspection)")
 
-		commonFile  = fs.String("common", "", "replace the built-in common-words blocklist with this file (one word per line)")
+		commonFile  = fs.String("common", "", "replace the built-in common-words list with this file (one word per line; the small web-chrome/function-word set still applies)")
 		excludeFile = fs.String("exclude", "", "also subtract words in this file (e.g. rockyou.txt) from the wordlist; matched case-insensitively")
 		top         = fs.Int("top", 0, "keep at most N words after ordering and exclusion (0 = all)")
 
@@ -143,6 +145,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		customCommon, err = loadWordSet(*commonFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: reading -common file: %v\n", err)
+			return 2
+		}
+		// An empty/blank/comment-only file would otherwise leave customCommon nil
+		// and silently fall back to the FULL built-in list — the opposite of what
+		// -common is for. Treat it as the user error it almost always is.
+		if customCommon == nil {
+			fmt.Fprintf(stderr, "error: -common file %q has no words\n", *commonFile)
 			return 2
 		}
 	}
@@ -483,9 +492,11 @@ func loadWordSet(path string) (map[string]bool, error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		if w := strings.ToLower(strings.TrimSpace(sc.Text())); w != "" {
-			set[w] = true
+		w := strings.ToLower(strings.TrimSpace(sc.Text()))
+		if w == "" || strings.HasPrefix(w, "#") {
+			continue // skip blanks and comment lines, matching the built-in lists
 		}
+		set[w] = true
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
@@ -551,25 +562,26 @@ func expandOrdered(words []string, counts map[string]int, opts mutate.Options) (
 	return out, outCounts
 }
 
-// targetKeepSet returns the host labels of the start URL that should be kept in
-// the wordlist even when they are common words. The company's own name is a
-// prime password seed, but may be an everyday word ("apple", "shell") that the
-// blocklist would otherwise drop. The final label (the TLD) and "www" are
-// skipped. Multi-part public suffixes (e.g. "co.uk") are not special-cased, so
-// at most one extra generic label ("co") may be kept — harmless for a wordlist.
+// targetKeepSet returns the one host label worth force-keeping in the wordlist
+// even when it is a common word: the leftmost label of the start URL's
+// registrable domain — the organization's name. It is a prime password seed but
+// may be an everyday word ("apple", "shell") the blocklist would otherwise drop.
+// Using the public-suffix list means subdomains ("blog", "shop"), "www" and
+// suffix labels ("co", "uk") are NOT kept — only the registrable name. A bare
+// host or IP (no registrable domain) yields an empty set.
 func targetKeepSet(startURL string) map[string]bool {
 	keep := make(map[string]bool)
 	u, err := url.Parse(startURL)
 	if err != nil {
 		return keep
 	}
-	labels := strings.Split(u.Hostname(), ".")
-	for i, l := range labels {
-		l = strings.ToLower(strings.TrimSpace(l))
-		if l == "" || l == "www" || i == len(labels)-1 {
-			continue // skip blanks, www, and the TLD
-		}
-		keep[l] = true
+	host := strings.ToLower(u.Hostname())
+	etld1, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return keep // e.g. an IP or a bare hostname: no org label to protect
+	}
+	if i := strings.IndexByte(etld1, '.'); i > 0 {
+		keep[etld1[:i]] = true
 	}
 	return keep
 }
