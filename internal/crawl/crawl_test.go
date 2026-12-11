@@ -421,3 +421,59 @@ func TestCrawlRobotsGatesRedirectTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRedirectStripsCredentialsOnSchemeDowngrade(t *testing.T) {
+	c, err := New(Config{
+		StartURL: "https://example.com",
+		Headers: http.Header{
+			"Cookie":        []string{"session=secret"},
+			"Authorization": []string{"Bearer tok"},
+			"X-Api-Key":     []string{"k"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same host, https -> http. Go's client strips Cookie/Authorization only on a
+	// host change, not a same-host scheme downgrade, so checkRedirect must — and it
+	// strips the operator's custom headers (X-Api-Key) too, since -H is where
+	// secrets live.
+	req, _ := http.NewRequest(http.MethodGet, "http://example.com/next", nil)
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("X-Api-Key", "k")
+	req.Header.Set("User-Agent", "cobweb/test")
+	prev, _ := http.NewRequest(http.MethodGet, "https://example.com/", nil)
+
+	if err := c.checkRedirect(req, []*http.Request{prev}); err != nil {
+		t.Fatalf("in-scope downgrade should be followed with headers stripped, got: %v", err)
+	}
+	for _, h := range []string{"Cookie", "Authorization", "X-Api-Key"} {
+		if got := req.Header.Get(h); got != "" {
+			t.Errorf("%s must be stripped on https->http downgrade, still present: %q", h, got)
+		}
+	}
+	if req.Header.Get("User-Agent") == "" {
+		t.Errorf("User-Agent is not a credential and must survive the downgrade")
+	}
+}
+
+func TestCheckRedirectKeepsHeadersSameScheme(t *testing.T) {
+	c, err := New(Config{
+		StartURL: "https://example.com",
+		Headers:  http.Header{"Cookie": []string{"session=secret"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// https -> https, same host: no downgrade, so credentials are preserved.
+	req, _ := http.NewRequest(http.MethodGet, "https://example.com/next", nil)
+	req.Header.Set("Cookie", "session=secret")
+	prev, _ := http.NewRequest(http.MethodGet, "https://example.com/", nil)
+	if err := c.checkRedirect(req, []*http.Request{prev}); err != nil {
+		t.Fatal(err)
+	}
+	if req.Header.Get("Cookie") == "" {
+		t.Errorf("same-scheme in-scope redirect must keep the Cookie header")
+	}
+}

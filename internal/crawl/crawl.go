@@ -174,9 +174,25 @@ func New(cfg Config) (*Crawler, error) {
 // out-of-scope redirect (say, a login wall on another domain) is not followed:
 // we keep the 3xx response, which fetch then treats as non-HTML, so the crawler
 // can never be bounced off target.
+//
+// It also defends against a scheme downgrade: Go's http.Client strips sensitive
+// headers (Cookie, Authorization) only when the redirect changes host, NOT when
+// it merely downgrades https->http on the same host — so the operator's -H
+// credentials would otherwise be re-sent in cleartext. On any https->http hop we
+// strip the operator-supplied headers and the standard credential headers before
+// the request goes out.
 func (c *Crawler) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
+	}
+	if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme == "http" {
+		for name := range c.cfg.Headers {
+			req.Header.Del(name)
+		}
+		for _, h := range []string{"Authorization", "Cookie", "Cookie2", "Www-Authenticate", "Proxy-Authorization"} {
+			req.Header.Del(h)
+		}
+		c.logf("redirect downgrades to http at %s: stripped request headers so credentials are not sent in cleartext", req.URL.String())
 	}
 	if !c.scope.inScope(req.URL.String()) {
 		return http.ErrUseLastResponse
