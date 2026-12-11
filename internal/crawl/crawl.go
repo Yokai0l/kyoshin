@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -175,7 +176,8 @@ func New(cfg Config) (*Crawler, error) {
 	// loopback, or link-local IP (e.g. cloud metadata at 169.254.169.254) from
 	// pulling the operator's -H credentials onto an internal service. A configured
 	// proxy is the operator's chosen egress, so the guard steps aside for it.
-	if !cfg.AllowPrivate && cfg.Proxy == "" && !startIsLocal(su.Hostname()) {
+	guardActive := !cfg.AllowPrivate && cfg.Proxy == "" && !startIsLocal(su.Hostname())
+	if guardActive {
 		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -186,15 +188,22 @@ func New(cfg Config) (*Crawler, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Dial the first PUBLIC address, skipping any non-public one rather than
+			// refusing the whole host: a legitimate public host may also advertise a
+			// private A record (split-horizon DNS). Dialing the exact IP we vetted
+			// means a rebind between the check and the dial cannot slip a private
+			// address past the guard. If no resolved address is public, refuse.
 			for _, ip := range ips {
-				if isBlockedIP(ip.IP) {
-					return nil, fmt.Errorf("refusing to connect to non-public address %s for host %q (use -allow-private to override)", ip.IP, host)
+				if !isBlockedIP(ip.IP) {
+					return d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
 				}
 			}
-			// Dial the exact IP we vetted so a rebind between the check and the dial
-			// cannot slip a private address past the guard.
-			return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+			return nil, fmt.Errorf("refusing to connect to %q: no public address among its resolved IPs (use -allow-private to override)", host)
 		}
+		// An ambient HTTP(S)_PROXY would otherwise route every dial through the
+		// proxy, bypassing this guard entirely. The operator did not ask for a proxy
+		// (no -proxy), so disable ambient proxying while the guard is active.
+		tr.Proxy = nil
 	}
 
 	c := &Crawler{cfg: cfg, scope: sc, start: start}
@@ -202,6 +211,9 @@ func New(cfg Config) (*Crawler, error) {
 		Timeout:       cfg.Timeout,
 		Transport:     tr,
 		CheckRedirect: c.checkRedirect,
+	}
+	if guardActive && httpProxyEnvConfigured() {
+		c.logf("ignoring HTTP(S)_PROXY from the environment while the SSRF guard is active; pass -proxy to route through a proxy explicitly")
 	}
 	if cfg.RespectRobots {
 		c.robots = robots.NewCache(cfg.UserAgent, c.robotsFetcher, c.logf)
@@ -504,12 +516,60 @@ func startIsLocal(host string) bool {
 	return false
 }
 
+// extraBlockedCIDRs are non-public ranges that Go's IP-category predicates do
+// NOT flag. CGNAT space (100.64.0.0/10) in particular is routed internally by
+// cloud providers (AWS EKS, GCP), so an SSRF pivot can hide there; the rest are
+// IETF-reserved, benchmarking, documentation, or Class E ranges that no public
+// service should answer on. Parsed once at package init.
+var extraBlockedCIDRs = parseCIDRs(
+	"100.64.0.0/10",   // RFC 6598 carrier-grade NAT
+	"192.0.0.0/24",    // RFC 6890 IETF protocol assignments
+	"192.0.2.0/24",    // RFC 5737 TEST-NET-1 (documentation)
+	"198.18.0.0/15",   // RFC 2544 benchmarking
+	"198.51.100.0/24", // RFC 5737 TEST-NET-2
+	"203.0.113.0/24",  // RFC 5737 TEST-NET-3
+	"240.0.0.0/4",     // RFC 1112 reserved / Class E (incl. 255.255.255.255 broadcast)
+	"2001:db8::/32",   // RFC 3849 IPv6 documentation
+)
+
+func parseCIDRs(cidrs ...string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(cidrs))
+	for _, c := range cidrs {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // isBlockedIP reports whether ip is a non-public address the crawler must not
 // connect to while the SSRF guard is active: loopback, RFC1918/ULA private,
 // link-local (which includes the cloud metadata endpoint 169.254.169.254),
-// multicast, or the unspecified address.
+// multicast, the unspecified address, or one of the extra reserved ranges in
+// extraBlockedCIDRs (CGNAT, benchmarking, documentation, Class E) that the
+// stdlib predicates miss.
 func isBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified()
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, n := range extraBlockedCIDRs {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// httpProxyEnvConfigured reports whether an ambient HTTP(S)_PROXY / ALL_PROXY
+// environment variable is set, in any case. Used only to warn that the SSRF
+// guard disables ambient proxying.
+func httpProxyEnvConfigured() bool {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }

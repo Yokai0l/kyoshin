@@ -15,13 +15,39 @@ import (
 // text over catching every exotic-but-legal address. See DECISIONS.md.
 var emailRE = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
 
+// assetExts are "TLDs" an email-like match ends in only when it actually matched
+// a static asset or bundle reference — e.g. "logo@2x.png", "app@1.2.min.js" —
+// not a real address. None is a valid TLD, so rejecting them removes that noise
+// from the email (and derived username) output without dropping any real
+// address. This matters because word harvesting now also scans inline
+// script/JSON and HTML comments, where such references live.
+var assetExts = map[string]bool{
+	"png": true, "jpg": true, "jpeg": true, "gif": true, "svg": true,
+	"webp": true, "avif": true, "bmp": true, "ico": true, "css": true,
+	"js": true, "mjs": true, "cjs": true, "map": true, "wasm": true,
+	"woff": true, "woff2": true, "ttf": true, "eot": true, "otf": true,
+}
+
+// looksLikeAsset reports whether an email-like string actually names a static
+// asset: its final label is a file extension, which is never a real TLD.
+func looksLikeAsset(email string) bool {
+	if dot := strings.LastIndexByte(email, '.'); dot >= 0 {
+		return assetExts[email[dot+1:]]
+	}
+	return false
+}
+
 // EmailsFromText returns the email-like strings found in free text, lowercased
 // and in order of appearance. Duplicates are not removed here; use an EmailSet.
 func EmailsFromText(text string) []string {
 	matches := emailRE.FindAllString(text, -1)
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
-		out = append(out, strings.ToLower(m))
+		e := strings.ToLower(m)
+		if looksLikeAsset(e) {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -47,7 +73,9 @@ func EmailsFromMailto(href string) []string {
 			addr = strings.TrimSpace(part)
 		}
 		if m := emailRE.FindString(addr); m != "" {
-			out = append(out, strings.ToLower(m))
+			if e := strings.ToLower(m); !looksLikeAsset(e) {
+				out = append(out, e)
+			}
 		}
 	}
 	return out

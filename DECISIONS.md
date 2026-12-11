@@ -850,3 +850,48 @@ focused commit with a teeth-bearing test and the full local gate green.
   the `toolchain` directive go1.27.4 → go1.27.5 so default builds pick up the
   patched standard library; govulncheck is clean again. A real fix, not a
   suppression — the same stance as the original v0.1.0 toolchain pin above.
+
+### v0.8.0 adversarial review — remediation
+
+Three parallel reviewers (A1/A2 crawl security; the charset decoder; C1/SPA/
+version/cmd) went over the `v0.7.0..HEAD` diff, each refuting findings before
+reporting. A1 (credential strip) and the charset decoder came back clean; six
+confirmed items were fixed before tagging:
+
+- **SSRF blocklist missed CGNAT and reserved ranges (A2, minor).** `isBlockedIP`
+  relied only on Go's stdlib IP predicates, which do not flag 100.64.0.0/10
+  (carrier-grade NAT, routed internally by cloud VPCs — a real pivot target),
+  192.0.0.0/24, 198.18.0.0/15, the TEST-NET ranges, 240.0.0.0/4 (incl. the
+  255.255.255.255 broadcast) or 2001:db8::/32. Added an explicit CIDR table
+  (`extraBlockedCIDRs`) checked alongside the predicates, with a regression test.
+- **Ambient proxy env var bypassed the guard (A2, minor).** With no `-proxy` the
+  guard was installed, but `tr.Proxy` stayed `http.ProxyFromEnvironment`, so an
+  ambient `HTTPS_PROXY` routed every dial through the proxy and the target IP was
+  never vetted — false assurance. When the guard is active, `tr.Proxy` is now
+  nil (the operator did not ask for a proxy) and a one-line warning is logged if
+  a proxy env var is present; `-proxy` stays the explicit, guard-exempt way to
+  proxy.
+- **Mixed public/private A records over-blocked (A2, minor).** The dialer refused
+  the whole host if ANY resolved IP was non-public, so a legitimate public host
+  that also advertised a private record (split-horizon) was unreachable. It now
+  dials the first PUBLIC address (still the exact vetted IP, so no rebind window)
+  and refuses only when no resolved address is public.
+- **Email regex harvested asset refs (C1, minor).** Now that script/comment text
+  is scanned for emails, the pragmatic regex matched asset/bundle references like
+  `logo@2x.png` and `app@1.2.min.js`, polluting the email and derived-username
+  output. Matches whose final label is a static-asset extension (never a real
+  TLD) are now dropped (`looksLikeAsset`), with a regression test.
+- **SPA word count was cumulative (minor).** The warning triggered on a total
+  under 20 words across all pages, so detection got WEAKER as more empty shells
+  were crawled (and a multi-page SPA eventually stopped warning). Changed to a
+  per-page average (`spaLikely`, floor 10 words/page), unit-tested.
+- **errcheck lint nit.** A test handler used an unchecked `w.Write`; switched to
+  the `io.WriteString` form the rest of the suite uses.
+
+Documented, not changed: the charset decoder does not consult an in-document
+`<meta charset>` (only the HTTP Content-Type + BOM), so a legacy page that
+declares its encoding solely in a meta tag is passed through as UTF-8 — the same
+class as the intentional CJK passthrough, negligible for real targets. And
+`resolveVersion` rejects a `vN.N.N+incompatible` build-info version (falls back
+to the compiled-in var); cobweb uses a normal module path, so that form does not
+arise in practice.

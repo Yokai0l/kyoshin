@@ -40,7 +40,9 @@ var version = "0.8.0"
 // ("go install .../cobweb@v1.0.0") records a clean tag in the build info, which
 // wins. A local "go build" records a "(devel)" marker or a VCS pseudo-version
 // like v0.8.1-0.20260101...-abcdef+dirty, which would make an ugly User-Agent,
-// so those fall back to the compiled-in var.
+// so those fall back to the compiled-in var. (A rare "vN.N.N+incompatible" tag
+// is likewise rejected by the "+" filter and falls back to the var; cobweb uses
+// a normal module path, so that form does not arise in practice.)
 func resolveVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		v := bi.Main.Version
@@ -66,6 +68,18 @@ func containsTimestamp(s string) bool {
 		}
 	}
 	return false
+}
+
+// spaMinWordsPerPage is the readable-words-per-page floor below which a crawl is
+// treated as a likely client-rendered app (SPA).
+const spaMinWordsPerPage = 10
+
+// spaLikely reports whether a crawl that fetched pages found so little readable
+// text per page that the target is probably a client-rendered JavaScript app.
+// Averaging per page (not one cumulative total) keeps detection from weakening
+// as more empty SPA shells are crawled.
+func spaLikely(visibleWords, pages int) bool {
+	return pages > 0 && visibleWords/pages < spaMinWordsPerPage
 }
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
@@ -332,16 +346,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// SPA heuristic: if the crawl fetched pages but found almost no readable text,
-	// the target is probably a client-rendered app (React/Vue/Angular). cobweb
-	// reads only server-delivered HTML and does not execute JavaScript, so warn
-	// that the real vocabulary may be hidden behind a script bundle it cannot run.
+	// SPA heuristic: if the crawl fetched pages but found little readable text PER
+	// PAGE, the target is probably a client-rendered app (React/Vue/Angular).
+	// cobweb reads only server-delivered HTML and does not execute JavaScript, so
+	// warn that the real vocabulary may be hidden behind a script bundle it cannot
+	// run.
 	visibleWords := 0
 	for i := range result.Pages {
 		visibleWords += len(strings.Fields(result.Pages[i].Text))
 	}
-	if len(result.Pages) > 0 && visibleWords < 20 {
-		fmt.Fprintf(stderr, "warning: crawled %d page(s) but found only %d words of readable text; if this is a JavaScript app, cobweb cannot see client-rendered content (it does not execute JS)\n", len(result.Pages), visibleWords)
+	if n := len(result.Pages); spaLikely(visibleWords, n) {
+		fmt.Fprintf(stderr, "warning: crawled %d page(s) but found only %d words of readable text (~%d per page); if this is a JavaScript app, cobweb cannot see client-rendered content (it does not execute JS)\n", n, visibleWords, visibleWords/n)
 	}
 
 	counts := counter.Counts()

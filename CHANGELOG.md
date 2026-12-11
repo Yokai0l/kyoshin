@@ -27,7 +27,8 @@ A 1.0-readiness hardening pass: correctness, safety, and release plumbing.
 
 ### Changed
 - Emails and usernames are now harvested from HTML comments and inline JS/JSON,
-  not just the visible body (words already were).
+  not just the visible body (words already were). Static-asset references the
+  email regex would otherwise match there (e.g. `logo@2x.png`) are ignored.
 - Non-UTF-8 pages (Latin-1, Windows-1252, UTF-16) are decoded to UTF-8 before
   parsing, so their vocabulary is no longer mangled. Legacy CJK charsets are
   still passed through undecoded (see the README).

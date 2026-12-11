@@ -502,6 +502,37 @@ func TestIsBlockedIP(t *testing.T) {
 	}
 }
 
+func TestIsBlockedIPExtraRanges(t *testing.T) {
+	// Non-public ranges Go's stdlib predicates do NOT flag (the A2 review gap).
+	blocked := []string{
+		"100.64.0.1", "100.127.255.254", // CGNAT (RFC 6598)
+		"192.0.0.1",                    // IETF protocol assignments
+		"192.0.2.5",                    // TEST-NET-1
+		"198.18.0.1", "198.19.255.254", // benchmarking
+		"198.51.100.5",                 // TEST-NET-2
+		"203.0.113.5",                  // TEST-NET-3
+		"240.0.0.1", "255.255.255.255", // Class E / limited broadcast
+		"2001:db8::1", // IPv6 documentation
+	}
+	for _, s := range blocked {
+		if ip := net.ParseIP(s); ip == nil || !isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = false, want true (non-public)", s)
+		}
+	}
+	public := []string{
+		"93.184.216.34",      // example.com
+		"8.8.8.8",            // public resolver
+		"100.128.0.1",        // just above CGNAT 100.64/10
+		"199.16.0.1",         // just above the benchmarking block
+		"2606:2800:220:1::1", // public IPv6
+	}
+	for _, s := range public {
+		if ip := net.ParseIP(s); ip == nil || isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = true, want false (public)", s)
+		}
+	}
+}
+
 func TestStartIsLocal(t *testing.T) {
 	local := []string{"localhost", "app.localhost", "127.0.0.1", "10.0.0.5", "::1", "fc00::9"}
 	for _, h := range local {
@@ -564,7 +595,7 @@ func TestFetchDecodesNonUTF8Charset(t *testing.T) {
 	// without charset decoding that byte becomes the replacement rune U+FFFD.
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
-		w.Write([]byte("<html><body>caf\xe9 r\xe9sum\xe9</body></html>"))
+		_, _ = io.WriteString(w, "<html><body>caf\xe9 r\xe9sum\xe9</body></html>")
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h))
 	defer srv.Close()

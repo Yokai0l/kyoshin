@@ -34,6 +34,19 @@ func TestEmailsFromText(t *testing.T) {
 	}
 }
 
+func TestEmailsFromTextRejectsAssetRefs(t *testing.T) {
+	// Inline JS/JSON and comments carry asset/bundle references the pragmatic
+	// regex would otherwise match as addresses; they must not leak into the email
+	// (or derived username) output, while real addresses in the same text must.
+	text := "config: logo@2x.png sprite@3x.webp icon@2x.svg build@1.0.2.js " +
+		"vendor@bar.min.js contact devops@acme.test and jane.doe@corp.example"
+	got := EmailsFromText(text)
+	want := []string{"devops@acme.test", "jane.doe@corp.example"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("EmailsFromText() = %v, want %v (asset refs must be dropped)", got, want)
+	}
+}
+
 func TestEmailsFromTextLowercases(t *testing.T) {
 	got := EmailsFromText("Reach ADMIN@Example.COM now")
 	want := []string{"admin@example.com"}

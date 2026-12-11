@@ -208,6 +208,26 @@ func TestRunHarvestsEmailsFromCommentsAndScripts(t *testing.T) {
 	}
 }
 
+func TestSPALikely(t *testing.T) {
+	cases := []struct {
+		words, pages int
+		want         bool
+	}{
+		{0, 0, false},    // nothing crawled
+		{1, 1, true},     // a single empty shell
+		{9, 1, true},     // sparse single page (<10 words/page)
+		{10, 1, false},   // exactly at the floor is not below it
+		{200, 1, false},  // a rich single page
+		{20, 20, true},   // 20 shells, 1 word each: cumulative 20 but avg 1 -> still warns
+		{300, 20, false}, // 20 content pages, 15 words each
+	}
+	for _, c := range cases {
+		if got := spaLikely(c.words, c.pages); got != c.want {
+			t.Errorf("spaLikely(%d, %d) = %v, want %v", c.words, c.pages, got, c.want)
+		}
+	}
+}
+
 func TestRunWarnsOnLikelySPA(t *testing.T) {
 	// A JS shell: a title, an empty root div, an external bundle — no
 	// server-rendered body text. cobweb cannot run the script, so it should warn.
