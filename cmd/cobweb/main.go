@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -31,7 +32,41 @@ import (
 	"github.com/Yokai0l/cobweb/internal/output"
 )
 
-const version = "0.7.0"
+// version is cobweb's release version. It is a var, not a const, so a release
+// build can stamp the real value with -ldflags "-X main.version=1.0.0".
+var version = "0.8.0"
+
+// resolveVersion returns the version to report. A versioned install
+// ("go install .../cobweb@v1.0.0") records a clean tag in the build info, which
+// wins. A local "go build" records a "(devel)" marker or a VCS pseudo-version
+// like v0.8.1-0.20260101...-abcdef+dirty, which would make an ugly User-Agent,
+// so those fall back to the compiled-in var.
+func resolveVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		v := bi.Main.Version
+		if v != "" && v != "(devel)" && !strings.Contains(v, "+") && !containsTimestamp(v) {
+			return strings.TrimPrefix(v, "v")
+		}
+	}
+	return version
+}
+
+// containsTimestamp reports whether s has a run of 14+ digits — the signature of
+// a Go module pseudo-version's embedded timestamp (vX.Y.Z-0.20060102150405-...).
+// Clean release tags (v1.0.0, v1.0.0-rc1) never have one.
+func containsTimestamp(s string) bool {
+	run := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			if run++; run >= 14 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
 
 const authorizedUseNotice = "cobweb is for AUTHORIZED security testing only. " +
 	"Crawl systems you own or have explicit permission to test."
@@ -73,13 +108,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cobweb", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	ver := resolveVersion()
+
 	var (
+		showVersion = fs.Bool("version", false, "print the cobweb version and exit")
+
 		depth     = fs.Int("depth", 2, "max link hops from the start URL")
 		pages     = fs.Int("pages", 0, "max pages to fetch (0 = unlimited)")
 		workers   = fs.Int("workers", 10, "number of concurrent fetchers")
 		delay     = fs.Duration("delay", 0, "politeness delay between requests, per worker (e.g. 200ms)")
 		timeout   = fs.Duration("timeout", 10*time.Second, "per-request timeout")
-		ua        = fs.String("ua", "cobweb/0.7", "User-Agent header")
+		ua        = fs.String("ua", "cobweb/"+ver, "User-Agent header")
 		scopeStr  = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy     = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure  = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
@@ -113,7 +152,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.Var(hdr, "H", "extra request header \"Name: Value\" (repeatable)")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "cobweb %s — custom wordlist crawler\n\n", version)
+		fmt.Fprintf(stderr, "cobweb %s — custom wordlist crawler\n\n", ver)
 		fmt.Fprintf(stderr, "%s\n\n", authorizedUseNotice)
 		fmt.Fprintf(stderr, "Usage:\n  cobweb [flags] <start-url>\n\nFlags:\n")
 		fs.PrintDefaults()
@@ -124,6 +163,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 0 // -h/-help: flag already printed usage
 		}
 		return 2
+	}
+
+	if *showVersion {
+		fmt.Fprintln(stdout, ver)
+		return 0
 	}
 
 	rest := fs.Args()

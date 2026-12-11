@@ -52,6 +52,29 @@ func TestRunRequiresExactlyOneURL(t *testing.T) {
 	}
 }
 
+func TestRunVersionFlag(t *testing.T) {
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"-version"}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("-version exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	if got := strings.TrimSpace(out.String()); got != resolveVersion() {
+		t.Errorf("-version printed %q, want %q", got, resolveVersion())
+	}
+}
+
+func TestResolveVersionRejectsPseudoVersions(t *testing.T) {
+	// containsTimestamp keeps ugly VCS pseudo-versions out of the User-Agent.
+	if !containsTimestamp("v0.7.1-0.20261211131914-6b9e440cbcc2") {
+		t.Errorf("a pseudo-version timestamp should be detected")
+	}
+	for _, clean := range []string{"v1.0.0", "1.2.3-rc1", "0.8.0"} {
+		if containsTimestamp(clean) {
+			t.Errorf("clean release tag %q must not look like a pseudo-version", clean)
+		}
+	}
+}
+
 func TestRunRejectsBadScope(t *testing.T) {
 	var out, errb strings.Builder
 	code := run(context.Background(), []string{"-scope", "nope", "http://example.com"}, &out, &errb)
