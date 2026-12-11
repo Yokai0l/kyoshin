@@ -290,6 +290,47 @@ func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 	}
 }
 
+func TestRunWordlistOutputContract(t *testing.T) {
+	// The stdout wordlist is piped straight into hashcat/john, so its shape is a
+	// contract: LF line endings, exactly one token per line, no blank lines, no
+	// surrounding whitespace, and no duplicates. Lock it here.
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>swiftsort swiftsort palletizer palletizer gizmo `+
+			`gadget zephyr conveyor logistics warehouse</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	var out, errb strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", srv.URL}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d; stderr:\n%s", code, errb.String())
+	}
+	s := out.String()
+	if s == "" {
+		t.Fatal("wordlist is empty")
+	}
+	if strings.Contains(s, "\r") {
+		t.Errorf("wordlist must use LF line endings, found a CR")
+	}
+	if !strings.HasSuffix(s, "\n") {
+		t.Errorf("wordlist must end with a trailing newline")
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		if line == "" {
+			t.Errorf("wordlist must not contain blank lines")
+		}
+		if strings.ContainsAny(line, " \t") {
+			t.Errorf("wordlist line %q must be a single token with no whitespace", line)
+		}
+		if seen[line] {
+			t.Errorf("wordlist must not contain the duplicate line %q", line)
+		}
+		seen[line] = true
+	}
+}
+
 func TestRunWritesUsernames(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")

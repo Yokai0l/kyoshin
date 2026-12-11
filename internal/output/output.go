@@ -3,6 +3,13 @@
 // ordered by descending frequency (with an alphabetical tiebreak so output is
 // deterministic); cmd decides what the list contains. Keeping the formatting
 // here lets it be unit-tested in one place and keeps cmd thin.
+//
+// Output contract (depended on by downstream crackers such as hashcat and John,
+// and locked by a golden test in cmd/cobweb): the default wordlist is UTF-8,
+// uses LF line endings on every platform, carries exactly one token per line
+// with no surrounding whitespace and no blank lines, and is de-duplicated. The
+// -count inspection mode (a "<freq> <word>" prefix) is the one documented
+// exception and is not meant for piping.
 package output
 
 import (
