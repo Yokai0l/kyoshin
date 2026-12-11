@@ -32,7 +32,7 @@ A 1.0-readiness hardening pass: correctness, safety, and release plumbing.
   parsing, so their vocabulary is no longer mangled. Legacy CJK charsets are
   still passed through undecoded (see the README).
 - `go.mod` floor lowered to the dependency's real requirement (`go 1.26.0`); the
-  `toolchain go1.27.4` pin stays, so default builds still use the patched stdlib.
+  `toolchain go1.27.5` pin stays, so default builds still use the patched stdlib.
 - Corrected the README hashcat example: stdin candidate mode takes no trailing
   `-` and cannot apply `-r` rules.
 
@@ -43,6 +43,8 @@ A 1.0-readiness hardening pass: correctness, safety, and release plumbing.
   cloud-metadata IPs when the target is a public hostname, defeating
   DNS-rebinding pivots. Localhost/IP targets, `-proxy`, and `-allow-private` are
   exempt.
+- Bumped the pinned toolchain to go1.27.5, clearing three reachable `net/http`
+  CVEs (GO-2026-7049, GO-2026-7051, GO-2026-7052) that govulncheck flagged.
 
 ## [0.7.0] — 2026-12-10
 

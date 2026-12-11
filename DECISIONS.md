@@ -827,10 +827,10 @@ focused commit with a teeth-bearing test and the full local gate green.
   directive dropped from an arbitrary 1.27.1 to 1.26.0 — exactly what
   `golang.org/x/net v0.64.0` requires. The dependency caps how low it can go;
   downgrading x/net to allow a lower floor was rejected, since v0.64.0 is the
-  version that cleared govulncheck. The `toolchain go1.27.4` pin is kept, so
-  default (`GOTOOLCHAIN=auto`) builds still fetch the CVE-patched standard
-  library; only a deliberate `GOTOOLCHAIN=local` build on an older Go uses that
-  Go's stdlib. `darwin/amd64` (Intel Mac) joined the cross-compile matrix — five
+  version that cleared govulncheck. The `toolchain` pin stays (and is bumped to
+  go1.27.5 this release — see below), so default (`GOTOOLCHAIN=auto`) builds
+  still fetch the CVE-patched standard library; only a deliberate
+  `GOTOOLCHAIN=local` build on an older Go uses that Go's stdlib. `darwin/amd64` (Intel Mac) joined the cross-compile matrix — five
   targets now, all `CGO_ENABLED=0`.
 
 ### Output contract locked
@@ -842,3 +842,11 @@ focused commit with a teeth-bearing test and the full local gate green.
   and is not meant for piping.) The README's hashcat example was also corrected:
   stdin candidate mode (`| hashcat … hashes.txt`) takes no trailing `-` and
   cannot apply `-r` rules — rules need a wordlist file argument.
+
+### Clear three more stdlib net/http CVEs (toolchain go1.27.5)
+- The 1.0-readiness govulncheck run flagged three net/http vulnerabilities
+  reachable through `Crawler.fetch` — GO-2026-7049, GO-2026-7051, GO-2026-7052
+  (two in `net/http`, one in its bundled http2) — all fixed in go1.27.5. Bumped
+  the `toolchain` directive go1.27.4 → go1.27.5 so default builds pick up the
+  patched standard library; govulncheck is clean again. A real fix, not a
+  suppression — the same stance as the original v0.1.0 toolchain pin above.

@@ -50,7 +50,7 @@ go build -o cobweb ./cmd/cobweb
 ```
 
 Requires Go 1.26+ to build from source. The committed `toolchain` directive
-pins go1.27.4, so a default `go build` / `go install` (`GOTOOLCHAIN=auto`)
+pins go1.27.5, so a default `go build` / `go install` (`GOTOOLCHAIN=auto`)
 fetches that patched toolchain automatically — it is what keeps the standard
 library free of known-reachable CVEs. The binary is pure Go (`CGO_ENABLED=0`)
 and cross-compiles to linux/amd64, linux/arm64, darwin/arm64, darwin/amd64
