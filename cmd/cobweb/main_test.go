@@ -138,6 +138,53 @@ func TestRunCollectsEmails(t *testing.T) {
 	}
 }
 
+func TestRunHarvestsEmailsFromCommentsAndScripts(t *testing.T) {
+	// Emails frequently live only in HTML comments and inline JS/JSON config, never
+	// in the visible body. They must still be collected — and, because usernames are
+	// derived from the collected emails, their local parts must become usernames too.
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>swiftsort logistics`+
+			`<!-- deploy note: ping devops@acme.test before cutover -->`+
+			`<script>var cfg = {"owner":"ci-bot@acme.test"};</script>`+
+			`</body></html>`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	eFile := filepath.Join(dir, "emails.txt")
+	uFile := filepath.Join(dir, "users.txt")
+
+	var out, errb strings.Builder
+	code := run(context.Background(),
+		[]string{"-depth", "0", "-e", eFile, "-u", uFile, srv.URL}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+
+	em, err := os.ReadFile(eFile)
+	if err != nil {
+		t.Fatalf("read email file: %v", err)
+	}
+	// devops@ is only in a comment; ci-bot@ is only in an inline script literal.
+	for _, want := range []string{"devops@acme.test", "ci-bot@acme.test"} {
+		if !strings.Contains(string(em), want) {
+			t.Errorf("email buried in comment/script not collected: %q; got:\n%s", want, string(em))
+		}
+	}
+
+	ub, err := os.ReadFile(uFile)
+	if err != nil {
+		t.Fatalf("read usernames file: %v", err)
+	}
+	for _, want := range []string{"devops", "ci-bot"} {
+		if !strings.Contains(string(ub), want) {
+			t.Errorf("username derived from a buried email missing: %q; got:\n%s", want, string(ub))
+		}
+	}
+}
+
 func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")

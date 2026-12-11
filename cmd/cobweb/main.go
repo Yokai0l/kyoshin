@@ -267,11 +267,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	for i := range result.Pages {
 		counter.Add(result.Pages[i].Text)
 		// Also harvest the page's structural text (title, meta description/
-		// keywords, headings, image alt). These carry high-value vocabulary that
-		// may not appear in the body — notably <meta keywords>. The URL path is
-		// deliberately NOT mined here (it leaked slug stems like "index").
+		// keywords, headings, image alt, HTML comments, inline script/JSON string
+		// literals). These carry high-value vocabulary that may not appear in the
+		// body — notably <meta keywords>. The URL path is deliberately NOT mined
+		// here (it leaked slug stems like "index").
 		counter.Add(result.Pages[i].Signal)
+		// Scan the signal text for emails too, not just the visible body: addresses
+		// are routinely buried in HTML comments ("<!-- ping devops@acme -->") and
+		// inline JSON/JS config. Usernames are derived from the collected emails, so
+		// an address missed here is also a missed login candidate.
 		emails.AddText(result.Pages[i].Text)
+		emails.AddText(result.Pages[i].Signal)
 		for _, m := range result.Pages[i].Mailtos {
 			emails.AddMailto(m)
 		}
