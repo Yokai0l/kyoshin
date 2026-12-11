@@ -185,6 +185,42 @@ func TestRunHarvestsEmailsFromCommentsAndScripts(t *testing.T) {
 	}
 }
 
+func TestRunWarnsOnLikelySPA(t *testing.T) {
+	// A JS shell: a title, an empty root div, an external bundle — no
+	// server-rendered body text. cobweb cannot run the script, so it should warn.
+	shell := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><head><title>App</title></head><body>`+
+			`<div id="root"></div><script src="/static/app.4f2c.js"></script></body></html>`)
+	}
+	ss := httptest.NewServer(http.HandlerFunc(shell))
+	defer ss.Close()
+	var out, errb strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", ss.URL}, &out, &errb); code != 0 {
+		t.Fatalf("exit = %d; stderr:\n%s", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "does not execute JS") {
+		t.Errorf("shell page should trigger the SPA warning; stderr:\n%s", errb.String())
+	}
+
+	// A content-rich page (>20 words) must NOT warn.
+	rich := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>swiftsort palletizer logistics conveyor zephyr gizmo gadget widget `+
+			`sprocket cornerstone warehouse robotics automation pipeline throughput cartons pallets forklift `+
+			`scanner barcode inventory dispatch routing manifest shipment</body></html>`)
+	}
+	rs := httptest.NewServer(http.HandlerFunc(rich))
+	defer rs.Close()
+	var out2, errb2 strings.Builder
+	if code := run(context.Background(), []string{"-depth", "0", rs.URL}, &out2, &errb2); code != 0 {
+		t.Fatalf("exit = %d; stderr:\n%s", code, errb2.String())
+	}
+	if strings.Contains(errb2.String(), "does not execute JS") {
+		t.Errorf("content-rich page should not warn; stderr:\n%s", errb2.String())
+	}
+}
+
 func TestRunWritesWordlistAndEmailFiles(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")

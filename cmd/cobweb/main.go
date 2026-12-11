@@ -287,6 +287,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			phrases.Add(result.Pages[i].Text)
 		}
 	}
+
+	// SPA heuristic: if the crawl fetched pages but found almost no readable text,
+	// the target is probably a client-rendered app (React/Vue/Angular). cobweb
+	// reads only server-delivered HTML and does not execute JavaScript, so warn
+	// that the real vocabulary may be hidden behind a script bundle it cannot run.
+	visibleWords := 0
+	for i := range result.Pages {
+		visibleWords += len(strings.Fields(result.Pages[i].Text))
+	}
+	if len(result.Pages) > 0 && visibleWords < 20 {
+		fmt.Fprintf(stderr, "warning: crawled %d page(s) but found only %d words of readable text; if this is a JavaScript app, cobweb cannot see client-rendered content (it does not execute JS)\n", len(result.Pages), visibleWords)
+	}
+
 	counts := counter.Counts()
 	found := emails.Emails()
 
