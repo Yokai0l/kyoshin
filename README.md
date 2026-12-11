@@ -49,8 +49,12 @@ cd cobweb
 go build -o cobweb ./cmd/cobweb
 ```
 
-Requires Go 1.27+. The binary is pure Go (`CGO_ENABLED=0`) and cross-compiles to
-linux/amd64, linux/arm64, darwin/arm64 and windows/amd64.
+Requires Go 1.26+ to build from source. The committed `toolchain` directive
+pins go1.27.4, so a default `go build` / `go install` (`GOTOOLCHAIN=auto`)
+fetches that patched toolchain automatically — it is what keeps the standard
+library free of known-reachable CVEs. The binary is pure Go (`CGO_ENABLED=0`)
+and cross-compiles to linux/amd64, linux/arm64, darwin/arm64, darwin/amd64
+(Intel Mac) and windows/amd64.
 
 ## Quickstart
 
@@ -69,8 +73,12 @@ cobweb -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.examp
 # See which words dominate the site (counts, not for piping)
 cobweb -depth 2 -count https://lab.example | head -30
 
-# Pipe straight into hashcat (let hashcat rules do the mutation)
-cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
+# Pipe straight into hashcat's stdin candidate mode (note: no -r rules in this mode)
+cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt
+
+# To apply rules, write the list to a file first, then point hashcat at the file
+cobweb -depth 3 -w site.txt https://lab.example
+hashcat -a 0 -m 0 hashes.txt site.txt -r rules/best64.rule
 ```
 
 `cobweb` prints the wordlist to **stdout** and a short progress/summary line to
@@ -85,11 +93,12 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-workers` | `10` | Number of concurrent fetchers |
 | `-delay` | `0` | Politeness delay between requests, per worker (e.g. `200ms`) |
 | `-timeout` | `10s` | Per-request timeout |
-| `-ua` | `cobweb/0.7` | User-Agent header |
+| `-ua` | `cobweb/0.8.0` | User-Agent header |
 | `-scope` | `domain` | `domain` (exact host) or `subdomains` (the registered domain and its subdomains) |
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
 | `-insecure` | `false` | Skip TLS certificate verification (dangerous) |
+| `-allow-private` | `false` | Allow connecting to private/loopback/link-local IPs for a public-hostname target (auto-allowed for localhost/IP targets) |
 | `-robots` | `false` | Respect each host's `robots.txt` (off by default; it is advisory, not an access control) |
 | `-sitemap` | `false` | Also seed the crawl from the host's `sitemap.xml` and `robots.txt` `Sitemap:` directives (off by default) |
 | `-min` | `3` | Minimum word length (runes); shorter words are dropped |
@@ -108,6 +117,7 @@ cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
 | `-p` | — | Write phrases to this file (otherwise a top-20 stderr preview); implies `-phrases 2` |
 | `-mutate` | `false` | Expand the wordlist with simple mutations (years, leetspeak, capitalization, `!`/`123`) |
 | `-years` | — | When mutating, years to append: range `2019-2026` or list `2023,2024` (default: the last ~10 years) |
+| `-version` | — | Print the version and exit |
 
 Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
@@ -315,7 +325,7 @@ few independent transformations of each word:
 - common suffixes: `acme!`, `acme123`.
 
 ```sh
-cobweb -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0 hashes.txt -
+cobweb -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0 hashes.txt
 ```
 
 Each mutation is applied independently to the base word (no combinations) — for
@@ -338,19 +348,29 @@ security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.7.0`. Implemented and tested: v1 (crawl, word/email
+Early development, `v0.8.0`. Implemented and tested: v1 (crawl, word/email
 extraction, output); username derivation (`-u`/`-names`) and optional mutation
 (`-mutate`); optional `robots.txt` support (`-robots`); multi-word phrase
 extraction (`-phrases`/`-p`); and the common-words blocklist that is the default
 wordlist behaviour (`-common` to override, `-exclude` to subtract a baseline,
 `-top` to cap). `v0.7.0` widened harvesting — HTML comments and inline JSON/JS
-string literals, optional `sitemap.xml` seeding (`-sitemap`) — routed author/
-`-names` person names to usernames instead of the wordlist, and tightened phrase
-edges to drop function-word padding. The earlier `-sort signal` TF-IDF ranker
-was removed in `v0.6.0` in favour of the blocklist.
+string literals, optional `sitemap.xml` seeding (`-sitemap`). The earlier
+`-sort signal` TF-IDF ranker was removed in `v0.6.0` in favour of the blocklist.
 
-Toward `1.0`: a decision on JavaScript-rendered (SPA) sites, which a static-HTML
-fetch cannot see, is the main open coverage gap.
+`v0.8.0` is a 1.0-readiness hardening pass: emails/usernames are now also
+harvested from HTML comments and inline JS; credentials are stripped on an
+`https → http` downgrade redirect; an SSRF guard refuses private/loopback IPs
+for a public-hostname target (`-allow-private` to override); non-UTF-8 pages are
+decoded before parsing; a likely JavaScript-rendered (SPA) target now triggers a
+stderr warning instead of silently yielding a near-empty list; and the version
+is single-sourced behind `-version`. See [`CHANGELOG.md`](CHANGELOG.md) for the
+per-version summary and [`DECISIONS.md`](DECISIONS.md) for the reasoning.
+
+Known coverage gaps: cobweb reads only server-delivered HTML and does not
+execute JavaScript, so a fully client-rendered (SPA) site yields little — it now
+warns when it detects this. Legacy CJK charsets (Shift-JIS, GBK, EUC, Big5) are
+passed through undecoded, because full support would require a second external
+dependency (`golang.org/x/text`) that the single-dependency rule excludes.
 
 ## License
 

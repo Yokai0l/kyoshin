@@ -30,6 +30,15 @@ Out of scope: how you *use* the tool. cobweb is for authorized testing only;
 misuse against systems you do not own or have permission to test is your
 responsibility, not a vulnerability in the tool.
 
+Implemented safety rails (a way to bypass any of these is in scope): each
+response body is read through a 10 MiB limit; only `text/html` /
+`application/xhtml+xml` is parsed; the crawl stays within the configured host
+scope, redirects included; credentials (`Authorization`, `Cookie`, custom `-H`
+headers) are stripped when a redirect downgrades `https → http`; and, for a
+public-hostname target, an SSRF guard refuses private, loopback, link-local and
+cloud-metadata IPs (override with `-allow-private`; localhost/IP targets and
+`-proxy` runs are exempt). TLS verification is on unless `-insecure` is set.
+
 ## Supported versions
 
 This is pre-1.0 software; only the latest commit on the default branch is

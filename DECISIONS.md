@@ -757,3 +757,88 @@ in scope.go `inScope`, which compares host only — affects all links, not just
 sitemaps; same-host other-port is normally in scope for a host engagement), and
 non-UTF-8-declared sitemaps fail (CharsetReader is nil; sitemaps.org mandates
 UTF-8, so impact is negligible).
+
+## 2026-12-11 — v0.8.0: 1.0-readiness hardening
+
+The push to make the repo publishable at 1.0. Each item shipped as its own
+focused commit with a teeth-bearing test and the full local gate green.
+
+### Emails and usernames harvested from comments and inline JS (C1)
+- Words already came from HTML comments and inline script/JSON literals (v0.7.0),
+  but the email collector still scanned only the visible body — so an address in
+  `<!-- ping devops@acme -->` or an inline `{"owner":"ci-bot@acme"}` was missed,
+  and since usernames derive from emails, the login candidate was lost with it.
+  The per-page loop now feeds both `Text` and `Signal` to the email collector.
+
+### Strip credentials on an https→http downgrade redirect (A1)
+- Go's `http.Client` strips sensitive headers across a redirect to a different
+  host, but NOT across a scheme downgrade on the same host. A target redirecting
+  `https://host` → `http://host` would therefore resend a `-H` Authorization or
+  Cookie in cleartext. `checkRedirect` now deletes the configured headers plus
+  the standard auth set when it sees https→http, and logs the strip.
+
+### SSRF guard: refuse private IPs for a public-hostname target (A2)
+- cobweb follows links and (with `-sitemap`) sitemap locs, resolving whatever
+  host they name. A public hostname that resolves — or rebinds via DNS — to a
+  private, loopback, link-local or cloud-metadata address (169.254.169.254) could
+  make cobweb fetch an internal service while carrying the target's `-H` headers.
+  A guarded `DialContext` now resolves each dialled host and refuses any
+  non-public IP. It is installed ONLY when the start target is a public hostname
+  and no proxy is set — localhost/IP lab targets and `-proxy` runs are
+  unaffected — and `-allow-private` overrides it. The existing suite runs against
+  127.0.0.1 httptest servers and still passes, confirming lab targets are exempt.
+
+### Decode non-UTF-8 pages before parsing (A4) — and why not x/text
+- `golang.org/x/net/html` assumes UTF-8, so a Latin-1 or Windows-1252 page had
+  its non-ASCII vocabulary turned into replacement runes. The obvious fix,
+  `golang.org/x/net/html/charset`, transitively pulls in `golang.org/x/text`
+  (encoding, transform, …) — a SECOND external module, which the project's hard
+  "stdlib + golang.org/x/net only" rule forbids. So decode.go is a stdlib-only
+  decoder driven by the Content-Type charset and/or a BOM, covering UTF-8,
+  UTF-16 (LE/BE), ISO-8859-1 and Windows-1252 — the Western encodings that are
+  the common case. Trade-off: legacy CJK charsets (Shift-JIS, GBK, EUC, Big5) are
+  passed through undecoded. Full CJK support would mean adding x/text; declined,
+  because the single-dependency rule is a deliberate, defensible constraint and
+  Western encodings cover the overwhelming majority of real targets. Flagged for
+  the owner to override if a future engagement needs CJK.
+
+### Warn on likely JavaScript (SPA) targets
+- cobweb reads only server-delivered HTML and does not execute JavaScript, so a
+  React/Vue/Angular shell yields an almost-empty body. Rather than silently emit
+  a tiny list, the run now sums readable words across the crawl and prints a
+  one-line stderr warning when pages were fetched but under 20 words were found.
+  It is advisory (warning a genuinely tiny real site is low-harm) and resolves
+  the "SPA decision" earlier versions listed as the main open coverage gap. True
+  SPA rendering would need a headless browser — out of scope for a single static
+  binary with one dependency.
+
+### Single-source the version behind -version
+- The version lived in three hardcoded strings (a const, the `-ua` default, and
+  the crawl package's fallback UA). It is now one `var version`, overridable at
+  release via `-ldflags "-X main.version=..."`; the User-Agent derives from it,
+  and `-version` prints it. `resolveVersion` prefers a clean release tag from the
+  build info (so `go install @v1.0.0` reports v1.0.0) but REJECTS VCS
+  pseudo-versions and dirty markers — otherwise a local `go build` would leak a
+  commit hash into the User-Agent sent to targets. The crawl package's fallback
+  UA no longer carries a stale version.
+
+### go.mod floor and the Intel-Mac target
+- The module uses no language feature past its dependency's floor, so the `go`
+  directive dropped from an arbitrary 1.27.1 to 1.26.0 — exactly what
+  `golang.org/x/net v0.64.0` requires. The dependency caps how low it can go;
+  downgrading x/net to allow a lower floor was rejected, since v0.64.0 is the
+  version that cleared govulncheck. The `toolchain go1.27.4` pin is kept, so
+  default (`GOTOOLCHAIN=auto`) builds still fetch the CVE-patched standard
+  library; only a deliberate `GOTOOLCHAIN=local` build on an older Go uses that
+  Go's stdlib. `darwin/amd64` (Intel Mac) joined the cross-compile matrix — five
+  targets now, all `CGO_ENABLED=0`.
+
+### Output contract locked
+- The default stdout wordlist pipes straight into hashcat/John, so its shape is a
+  contract: UTF-8, LF endings, one token per line, no blank lines, no surrounding
+  whitespace, de-duplicated. A golden test in cmd asserts these invariants and
+  the output package documents them, so a future formatting change cannot
+  silently break downstream cracking. (`-count` is the one documented exception
+  and is not meant for piping.) The README's hashcat example was also corrected:
+  stdin candidate mode (`| hashcat … hashes.txt`) takes no trailing `-` and
+  cannot apply `-r` rules — rules need a wordlist file argument.
