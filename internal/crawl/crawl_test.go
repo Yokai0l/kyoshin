@@ -558,3 +558,51 @@ func TestDialGuardBlocksPrivateAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchDecodesNonUTF8Charset(t *testing.T) {
+	// A Latin-1 page: "é" is the single byte 0xE9. x/net/html assumes UTF-8, so
+	// without charset decoding that byte becomes the replacement rune U+FFFD.
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
+		w.Write([]byte("<html><body>caf\xe9 r\xe9sum\xe9</body></html>"))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(h))
+	defer srv.Close()
+
+	res := runCrawl(t, Config{StartURL: srv.URL, Depth: 0, Workers: 1, Scope: ScopeDomain})
+	if len(res.Pages) != 1 {
+		t.Fatalf("want 1 page, got %d", len(res.Pages))
+	}
+	text := res.Pages[0].Text
+	for _, want := range []string{"café", "résumé"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("decoded text should contain %q; got %q", want, text)
+		}
+	}
+	if strings.ContainsRune(text, '�') {
+		t.Errorf("text has the replacement rune — charset was not decoded: %q", text)
+	}
+}
+
+func TestToUTF8(t *testing.T) {
+	cases := []struct {
+		name string
+		body []byte
+		ct   string
+		want string
+	}{
+		{"utf8 passthrough", []byte("café"), "text/html; charset=utf-8", "café"},
+		{"no charset is utf8", []byte("plain"), "text/html", "plain"},
+		{"latin1", []byte("caf\xe9"), "text/html; charset=iso-8859-1", "café"},
+		{"windows-1252 euro", []byte("\x80 ok"), "text/html; charset=windows-1252", "€ ok"},
+		{"utf16le bom", []byte{0xFF, 0xFE, 'h', 0, 'i', 0}, "", "hi"},
+		{"utf16be bom", []byte{0xFE, 0xFF, 0, 'h', 0, 'i'}, "", "hi"},
+		{"utf8 bom stripped", append([]byte{0xEF, 0xBB, 0xBF}, "hi"...), "", "hi"},
+		{"unknown passthrough", []byte("rawbytes"), "text/html; charset=shift_jis", "rawbytes"},
+	}
+	for _, c := range cases {
+		if got := string(toUTF8(c.body, c.ct)); got != c.want {
+			t.Errorf("%s: toUTF8 = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

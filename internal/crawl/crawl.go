@@ -12,6 +12,7 @@
 package crawl
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -437,7 +438,16 @@ func (c *Crawler) fetch(ctx context.Context, it item) (Page, error) {
 
 	// Resolve links against the final URL, after any in-scope redirects.
 	base := resp.Request.URL
-	text, signal, links, mailtos, authors, err := extractPage(base, io.LimitReader(resp.Body, maxBodyBytes))
+	// Decode the body to UTF-8 before parsing: x/net/html assumes UTF-8, so a page
+	// in ISO-8859-1/Windows-1252/UTF-16 would otherwise have its non-ASCII
+	// vocabulary mangled. toUTF8 is a stdlib-only decoder driven by the
+	// Content-Type charset or a BOM (no golang.org/x/text dependency); an
+	// unrecognised legacy charset is passed through unchanged. See decode.go.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return p, fmt.Errorf("read %s: %w", it.url, err)
+	}
+	text, signal, links, mailtos, authors, err := extractPage(base, bytes.NewReader(toUTF8(raw, resp.Header.Get("Content-Type"))))
 	if err != nil {
 		return p, fmt.Errorf("parse %s: %w", it.url, err)
 	}
