@@ -18,9 +18,11 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +52,14 @@ type Config struct {
 	Headers   http.Header // extra request headers
 	Proxy     string      // optional outbound HTTP(S) proxy URL
 	Insecure  bool        // skip TLS certificate verification (off by default)
+
+	// AllowPrivate permits connecting to private/loopback/link-local IPs when the
+	// start target is a public hostname. Off by default: a public host that
+	// resolves (or is rebound mid-crawl) to an internal address is treated as an
+	// SSRF attempt and refused. Automatically implied when the start target is
+	// itself localhost or a private/loopback IP literal, so local lab testing is
+	// unaffected. See New.
+	AllowPrivate bool
 
 	// RespectRobots, when set, makes the crawler honour each host's robots.txt
 	// before fetching a URL. It is off by default: robots.txt is advisory, not
@@ -156,6 +166,34 @@ func New(cfg Config) (*Crawler, error) {
 		// Explicitly opt-in via -insecure, off by default. Users testing hosts
 		// with self-signed certs need this; nobody else should.
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // gated behind -insecure; see DECISIONS.md
+	}
+
+	// SSRF guard: unless the operator is explicitly testing a local/IP target or
+	// passes -allow-private, refuse to connect to non-public addresses. This stops
+	// a public hostname that resolves — or is rebound mid-crawl — to a private,
+	// loopback, or link-local IP (e.g. cloud metadata at 169.254.169.254) from
+	// pulling the operator's -H credentials onto an internal service. A configured
+	// proxy is the operator's chosen egress, so the guard steps aside for it.
+	if !cfg.AllowPrivate && cfg.Proxy == "" && !startIsLocal(su.Hostname()) {
+		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			for _, ip := range ips {
+				if isBlockedIP(ip.IP) {
+					return nil, fmt.Errorf("refusing to connect to non-public address %s for host %q (use -allow-private to override)", ip.IP, host)
+				}
+			}
+			// Dial the exact IP we vetted so a rebind between the check and the dial
+			// cannot slip a private address past the guard.
+			return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		}
 	}
 
 	c := &Crawler{cfg: cfg, scope: sc, start: start}
@@ -439,4 +477,29 @@ func (c *Crawler) robotsFetcher(ctx context.Context, robotsURL string) ([]byte, 
 		return nil, resp.StatusCode, err
 	}
 	return body, resp.StatusCode, nil
+}
+
+// startIsLocal reports whether the start target is itself a local/lab address —
+// "localhost", a *.localhost name, or a private/loopback/link-local IP literal.
+// In that case the SSRF dial guard is pointless and would only break legitimate
+// local testing, so New leaves it off.
+func startIsLocal(host string) bool {
+	h := strings.ToLower(host)
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return isBlockedIP(ip)
+	}
+	return false
+}
+
+// isBlockedIP reports whether ip is a non-public address the crawler must not
+// connect to while the SSRF guard is active: loopback, RFC1918/ULA private,
+// link-local (which includes the cloud metadata endpoint 169.254.169.254),
+// multicast, or the unspecified address.
+func isBlockedIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified()
 }

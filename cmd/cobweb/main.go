@@ -83,6 +83,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		scopeStr  = fs.String("scope", "domain", "crawl scope: domain | subdomains")
 		proxy     = fs.String("proxy", "", "outbound HTTP(S) proxy URL (optional)")
 		insecure  = fs.Bool("insecure", false, "skip TLS certificate verification (dangerous; off by default)")
+		allowPriv = fs.Bool("allow-private", false, "allow connecting to private/loopback/link-local IPs when the target is a public hostname (auto-allowed for localhost/IP targets)")
 		robotsOn  = fs.Bool("robots", false, "respect each host's robots.txt (off by default; robots.txt is advisory, not an access control)")
 		sitemapOn = fs.Bool("sitemap", false, "also seed the crawl from the host's sitemap.xml and robots.txt Sitemap: directives (off by default)")
 
@@ -221,6 +222,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Headers:       hdr.h,
 		Proxy:         *proxy,
 		Insecure:      *insecure,
+		AllowPrivate:  *allowPriv,
 		RespectRobots: *robotsOn,
 		Sitemap:       *sitemapOn,
 		Logf: func(format string, a ...any) {

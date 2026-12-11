@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -475,5 +476,85 @@ func TestCheckRedirectKeepsHeadersSameScheme(t *testing.T) {
 	}
 	if req.Header.Get("Cookie") == "" {
 		t.Errorf("same-scheme in-scope redirect must keep the Cookie header")
+	}
+}
+
+func TestIsBlockedIP(t *testing.T) {
+	blocked := []string{
+		"127.0.0.1", "::1", // loopback
+		"10.1.2.3", "192.168.0.1", "172.16.5.5", // RFC1918
+		"fc00::1",         // ULA
+		"169.254.169.254", // link-local (cloud metadata)
+		"fe80::1",         // link-local v6
+		"0.0.0.0", "::",   // unspecified
+		"224.0.0.1", // multicast
+	}
+	for _, s := range blocked {
+		if ip := net.ParseIP(s); ip == nil || !isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%q) should be true", s)
+		}
+	}
+	public := []string{"1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:2800:220:1::1"}
+	for _, s := range public {
+		if ip := net.ParseIP(s); ip == nil || isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%q) should be false (public)", s)
+		}
+	}
+}
+
+func TestStartIsLocal(t *testing.T) {
+	local := []string{"localhost", "app.localhost", "127.0.0.1", "10.0.0.5", "::1", "fc00::9"}
+	for _, h := range local {
+		if !startIsLocal(h) {
+			t.Errorf("startIsLocal(%q) should be true (lab target)", h)
+		}
+	}
+	remote := []string{"example.com", "sub.example.org", "1.1.1.1", "8.8.8.8"}
+	for _, h := range remote {
+		if startIsLocal(h) {
+			t.Errorf("startIsLocal(%q) should be false (public)", h)
+		}
+	}
+}
+
+func TestNewInstallsSSRFGuardForPublicTargetOnly(t *testing.T) {
+	cases := []struct {
+		name  string
+		cfg   Config
+		guard bool
+	}{
+		{"public hostname", Config{StartURL: "http://example.com"}, true},
+		{"localhost target", Config{StartURL: "http://127.0.0.1:8080"}, false},
+		{"allow-private override", Config{StartURL: "http://example.com", AllowPrivate: true}, false},
+		{"explicit proxy", Config{StartURL: "http://example.com", Proxy: "http://127.0.0.1:8080"}, false},
+	}
+	for _, c := range cases {
+		cr, err := New(c.cfg)
+		if err != nil {
+			t.Fatalf("%s: New: %v", c.name, err)
+		}
+		tr := cr.client.Transport.(*http.Transport)
+		if got := tr.DialContext != nil; got != c.guard {
+			t.Errorf("%s: guard installed = %v, want %v", c.name, got, c.guard)
+		}
+	}
+}
+
+func TestDialGuardBlocksPrivateAddresses(t *testing.T) {
+	cr, err := New(Config{StartURL: "http://example.com"}) // public target => guard on
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := cr.client.Transport.(*http.Transport).DialContext
+	if dial == nil {
+		t.Fatal("expected the SSRF guard to be installed for a public target")
+	}
+	// A literal loopback IP and a hostname that resolves to loopback must both be
+	// refused before any connection is attempted.
+	for _, addr := range []string{"127.0.0.1:80", "localhost:80"} {
+		_, err := dial(context.Background(), "tcp", addr)
+		if err == nil || !strings.Contains(err.Error(), "refusing to connect") {
+			t.Errorf("dial(%q) = %v, want a refusal error", addr, err)
+		}
 	}
 }
