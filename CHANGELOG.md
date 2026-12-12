@@ -1,15 +1,34 @@
 # Changelog
 
 All notable changes to kyoshin are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); from 1.0 the project
-will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-This is pre-1.0 software: the CLI is still settling and a minor version may
-change behaviour. Every tag so far is a local annotated tag — nothing has been
-published yet. For the reasoning behind each change, see
-[`DECISIONS.md`](DECISIONS.md).
+The 0.x tags are local annotated tags from the pre-1.0 build (under the working
+name *cobweb*); 1.0.0 is the first release intended to be published. For the
+reasoning behind each change, see [`DECISIONS.md`](DECISIONS.md).
 
 ## [Unreleased]
+
+## [1.0.0] — 2026-12-12
+
+First release under the final name. (The project was built under the working
+name *cobweb*; see [`DECISIONS.md`](DECISIONS.md) for the rename rationale.)
+
+### Changed
+- **Renamed the project to `kyoshin`.** Module path
+  `github.com/Yokai0l/cobweb` → `github.com/Yokai0l/kyoshin`, command
+  `cmd/cobweb` → `cmd/kyoshin`, and the binary, the `-ua` default, and the
+  robots.txt product token are now `kyoshin`.
+
+### Added
+- A startup banner (block wordmark) printed to stderr on an interactive TTY
+  only — never when output is piped, so the stdout wordlist stays byte-clean.
+  Honors `NO_COLOR`. The art is an embedded file and trivial to replace.
+- A man page, `man/kyoshin.1`, installed by the packages (`man kyoshin`).
+- Packaging via GoReleaser: Homebrew, Scoop, Arch/AUR, and `.deb`/`.rpm`, plus a
+  tag-triggered GitHub release workflow. Five static (`CGO_ENABLED=0`) targets:
+  Linux and macOS on amd64/arm64, Windows on amd64.
 
 ## [0.8.0] — 2026-12-11
 
