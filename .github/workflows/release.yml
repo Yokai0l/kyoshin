@@ -1,0 +1,44 @@
+name: release
+
+# Cut a release by pushing a semver tag, e.g.:
+#   git tag -a v1.0.0 -m "kyoshin 1.0.0" && git push origin v1.0.0
+# GoReleaser then builds the five targets, publishes a DRAFT GitHub release with
+# archives + checksums, and (when the matching secrets are set) updates the
+# Homebrew tap, Scoop bucket, AUR package, and .deb/.rpm artifacts.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + tags for the changelog
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional cross-repo publishing secrets — add in repo settings when
+          # the tap/bucket/AUR package exist. Absent ones only skip that channel.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          SCOOP_GITHUB_TOKEN: ${{ secrets.SCOOP_GITHUB_TOKEN }}
+          AUR_KEY: ${{ secrets.AUR_KEY }}

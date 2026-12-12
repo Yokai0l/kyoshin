@@ -1,0 +1,140 @@
+# GoReleaser configuration for kyoshin.
+# Validate: go run github.com/goreleaser/goreleaser/v2@latest check
+# Dry run:  go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean
+# Release:  push a tag v1.2.3; the release workflow runs `goreleaser release`.
+version: 2
+
+project_name: kyoshin
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: kyoshin
+    main: ./cmd/kyoshin
+    binary: kyoshin
+    env:
+      - CGO_ENABLED=0 # pure-static Go: one binary, no libc dependency
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      # Matches the project's five supported targets (no windows/arm64).
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: kyoshin
+    ids:
+      - kyoshin
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - README.md
+      - CHANGELOG.md
+      - DECISIONS.md
+      - SECURITY.md
+      - LICENSE
+      - src: man/kyoshin.1
+        dst: man/man1/kyoshin.1
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: Yokai0l
+    name: kyoshin
+  # Draft so a human reviews and publishes; the push itself never goes live.
+  draft: true
+  prerelease: auto
+
+# --- Package managers -------------------------------------------------------
+# Each publisher runs only on a real (non-snapshot) release and needs the
+# matching secret (see packaging/README.md). `check` and `--snapshot` skip them.
+
+nfpms:
+  - id: kyoshin
+    package_name: kyoshin
+    vendor: Yokai0l
+    homepage: https://github.com/Yokai0l/kyoshin
+    maintainer: Yokai0l <368261301+Yokai0l@users.noreply.github.com>
+    description: Custom password-wordlist crawler for authorized security testing.
+    license: Apache-2.0
+    formats:
+      - deb # Debian / Ubuntu / Kali
+      - rpm # Fedora / RHEL / openSUSE
+    section: utils
+    contents:
+      - src: man/kyoshin.1
+        dst: /usr/share/man/man1/kyoshin.1
+      - src: LICENSE
+        dst: /usr/share/doc/kyoshin/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/kyoshin/README.md
+
+brews:
+  - name: kyoshin
+    ids:
+      - kyoshin
+    repository:
+      owner: Yokai0l
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: https://github.com/Yokai0l/kyoshin
+    description: Custom password-wordlist crawler for authorized security testing.
+    license: Apache-2.0
+    commit_author:
+      name: goreleaser-bot
+      email: 368261301+Yokai0l@users.noreply.github.com
+    install: |
+      bin.install "kyoshin"
+      man1.install "man/man1/kyoshin.1"
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/kyoshin -version")
+
+scoops:
+  - repository:
+      owner: Yokai0l
+      name: scoop-bucket
+      token: "{{ .Env.SCOOP_GITHUB_TOKEN }}"
+    homepage: https://github.com/Yokai0l/kyoshin
+    description: Custom password-wordlist crawler for authorized security testing.
+    license: Apache-2.0
+
+aurs:
+  - name: kyoshin-bin
+    homepage: https://github.com/Yokai0l/kyoshin
+    description: Custom password-wordlist crawler for authorized security testing.
+    license: Apache-2.0
+    maintainers:
+      - "Yokai0l <368261301+Yokai0l@users.noreply.github.com>"
+    private_key: "{{ .Env.AUR_KEY }}"
+    git_url: "ssh://aur@aur.archlinux.org/kyoshin-bin.git"
+    package: |-
+      install -Dm755 "./kyoshin" "${pkgdir}/usr/bin/kyoshin"
+      install -Dm644 "./man/man1/kyoshin.1" "${pkgdir}/usr/share/man/man1/kyoshin.1"
+      install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/kyoshin-bin/LICENSE"
