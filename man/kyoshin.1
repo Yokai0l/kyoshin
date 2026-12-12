@@ -1,0 +1,266 @@
+.\" man page for kyoshin — a custom wordlist crawler.
+.\" Render:  man ./man/kyoshin.1     Lint:  mandoc -T lint man/kyoshin.1
+.TH KYOSHIN 1 "2026-12-12" "kyoshin 1.0.0" "User Commands"
+.SH NAME
+kyoshin \- custom password-wordlist crawler for authorized security testing
+.SH SYNOPSIS
+.B kyoshin
+[\fIflags\fR]
+.I start-url
+.SH DESCRIPTION
+.B kyoshin
+crawls a website you are authorized to test and builds a wordlist from the
+site's own vocabulary \(em the product names, local jargon and in-house terms
+that people actually base passwords on, and that generic lists such as
+.I rockyou
+miss.
+From the same crawl it also collects email addresses, and can derive candidate
+usernames and multi-word phrases.
+.PP
+The wordlist is written to standard output, one token per line, so it pipes
+straight into a password cracker such as
+.BR hashcat (1)
+or John the Ripper.
+Only server-delivered HTML is read; JavaScript is not executed, so a fully
+client-rendered (single-page) app yields little \(em
+.B kyoshin
+warns when it detects this.
+.PP
+.B kyoshin
+depends only on the Go standard library and
+.IR golang.org/x/net .
+.SH "AUTHORIZED USE ONLY"
+Run
+.B kyoshin
+only against systems you own or have explicit written permission to test.
+You are responsible for how you use it. By default
+.B kyoshin
+ignores
+.IR robots.txt ;
+an SSRF guard refuses to connect to private, loopback or link-local addresses
+when the target is a public hostname.
+.SH OPTIONS
+.SS General
+.TP
+.B \-version
+Print the
+.B kyoshin
+version and exit.
+.TP
+.BI \-H " \(dqName: Value\(dq"
+Add an extra request header. Repeatable.
+.SS Crawl
+.TP
+.BI \-depth " n"
+Maximum link hops from the start URL (default 2).
+.TP
+.BI \-pages " n"
+Maximum pages to fetch; 0 means unlimited (default 0).
+.TP
+.BI \-workers " n"
+Number of concurrent fetchers (default 10).
+.TP
+.BI \-delay " d"
+Politeness delay between requests, per worker, e.g.\&
+.IR 200ms
+(default 0).
+.TP
+.BI \-timeout " d"
+Per-request timeout (default 10s).
+.TP
+.BI \-scope " mode"
+Crawl scope:
+.I domain
+(the registrable domain) or
+.I subdomains
+(default
+.IR domain ).
+.TP
+.B \-robots
+Respect each host's
+.IR robots.txt .
+Off by default;
+.I robots.txt
+is advisory, not an access control.
+.TP
+.B \-sitemap
+Also seed the crawl from the host's
+.I sitemap.xml
+and from
+.I robots.txt
+.I Sitemap:
+directives (off by default).
+.SS Network
+.TP
+.BI \-ua " string"
+User-Agent header (default
+.IR kyoshin/ <version>).
+.TP
+.BI \-proxy " url"
+Outbound HTTP(S) proxy URL. While the SSRF guard is active, a proxy from the
+environment is ignored; pass this flag to route through one explicitly.
+.TP
+.B \-insecure
+Skip TLS certificate verification. Dangerous; off by default.
+.TP
+.B \-allow-private
+Allow connecting to private, loopback or link-local IPs when the target is a
+public hostname. Auto-allowed for
+.I localhost
+and literal-IP targets.
+.SS "Word selection"
+.TP
+.BI \-min " n"
+Minimum word length; shorter words are dropped (default 3).
+.TP
+.BI \-max " n"
+Maximum word length; 0 means no maximum (default 0).
+.TP
+.B \-lower
+Lowercase all words.
+.TP
+.B \-with-numbers
+Keep words that contain digits.
+.TP
+.BI \-common " file"
+Replace the built-in common-words list with
+.IR file ,
+one word per line. The small web-chrome/function-word set still applies.
+.TP
+.BI \-exclude " file"
+Also subtract the words in
+.IR file
+(e.g.\&
+.IR rockyou.txt )
+from the wordlist, matched case-insensitively.
+.TP
+.BI \-top " n"
+Keep at most
+.I n
+words after ordering and exclusion; 0 keeps all (default 0).
+.SS Output
+.TP
+.BI \-w " file"
+Write the wordlist to
+.I file
+instead of standard output.
+.TP
+.BI \-e " file"
+Write collected email addresses to
+.IR file .
+.TP
+.B \-count
+Prefix each word with its frequency, for inspection. (This breaks the plain
+one-word-per-line contract, so do not pipe it into a cracker.)
+.SS "Usernames, phrases, mutation"
+.TP
+.BI \-u " file"
+Write candidate usernames \(em derived from email local-parts and from
+.B \-names
+\(em to
+.IR file .
+.TP
+.BI \-names " \(dqFirst Last, ...\(dq"
+Comma-separated real names to expand into username candidates
+.RI ( first.last ,
+.IR flast ,
+.IR f.last ,
+.IR firstl ).
+These names are also removed from the wordlist.
+.TP
+.BI \-phrases " n"
+Also extract
+.IR n -word
+phrases (n-grams);
+.I n
+must be \(>= 2; 0 is off (default 0).
+.TP
+.BI \-p " file"
+Write extracted phrases to
+.IR file
+(otherwise a top-20 preview on standard error). Implies
+.BR \-phrases " 2."
+.TP
+.B \-mutate
+Expand the wordlist with simple mutations: years, leetspeak, capitalization,
+and
+.IR ! / 123
+suffixes.
+.TP
+.BI \-years " spec"
+When mutating, the years to append: a range
+.RI ( 2019-2026 )
+or a list
+.RI ( 2023,2024 ).
+Default: the last 10 years.
+.SH OUTPUT
+The wordlist goes to standard output (or the
+.B \-w
+file): one token per line, UTF-8, LF-terminated, de-duplicated, ordered by
+descending site frequency. Emails, usernames and phrases are written only to
+their own files or previewed on standard error, so standard output stays a
+clean, pipeable wordlist. The startup banner and a progress/summary line are
+printed to standard error.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success, including a graceful
+.B Ctrl-C
+stop (whatever was collected is still printed).
+.TP
+.B 1
+A runtime error (network or I/O).
+.TP
+.B 2
+A usage error (an invalid flag or a missing start URL).
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+If set to any value, the startup banner is printed without ANSI color. See
+.IR https://no-color.org .
+.TP
+.BR HTTP_PROXY ", " HTTPS_PROXY ", " ALL_PROXY
+Ignored while the SSRF guard is active; pass
+.B \-proxy
+to route through a proxy explicitly.
+.SH EXAMPLES
+Crawl two hops deep, lowercase, and tee to a file:
+.PP
+.RS 4
+.EX
+kyoshin \-depth 2 \-lower https://lab.example | tee site.txt
+.EE
+.RE
+.PP
+Pipe straight into hashcat (straight dictionary attack):
+.PP
+.RS 4
+.EX
+kyoshin \-depth 3 https://lab.example | hashcat \-a 0 \-m 0 hashes.txt
+.EE
+.RE
+.PP
+Subtract a baseline list and keep the 500 most frequent words:
+.PP
+.RS 4
+.EX
+kyoshin \-depth 2 \-lower \-exclude rockyou.txt \-top 500 https://lab.example
+.EE
+.RE
+.PP
+Derive usernames from harvested emails and supplied names:
+.PP
+.RS 4
+.EX
+kyoshin \-depth 2 \-u users.txt \-names "Jane Doe, John Smith" https://lab.example
+.EE
+.RE
+.SH "SEE ALSO"
+.BR hashcat (1)
+.PP
+Project documentation \(em README.md, CHANGELOG.md, DECISIONS.md and
+SECURITY.md \(em ships in the source tree.
+.SH AUTHOR
+Written by Yokai0l.
+.SH "REPORTING BUGS"
+See SECURITY.md in the source tree for how to report security issues.
