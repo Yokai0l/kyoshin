@@ -1,9 +1,6 @@
-# cobweb
+# kyoshin
 
-> `cobweb` is a working-name placeholder — see [`DECISIONS.md`](DECISIONS.md)
-> for the name-clash check and why the rename is deferred.
-
-`cobweb` crawls a website you are authorized to test and builds a custom
+`kyoshin` crawls a website you are authorized to test and builds a custom
 wordlist from the site's own vocabulary — the product names, local jargon and
 in-house terms that people actually base passwords on, and that generic lists
 like *rockyou* miss. From the same crawl it also collects the email addresses it
@@ -15,7 +12,7 @@ internal system names and codenames hide), and author bylines — and with
 
 The point of difference is the **built-in common-words blocklist**: instead of
 dumping every unique word (where the handful of useful terms drown in generic
-boilerplate), cobweb drops everything that appears in a large list of common
+boilerplate), kyoshin drops everything that appears in a large list of common
 English words and web chrome, leaving only the site's own vocabulary — brand and
 product names, local jargon, coined terms — ordered by how often it appears on
 the site. Coined words (a product name in no dictionary) always survive; the
@@ -29,7 +26,7 @@ public-suffix scoping). No scraping framework; see
 
 ## ⚠️ Authorized use only
 
-Use `cobweb` **only** against systems you own or have explicit written
+Use `kyoshin` **only** against systems you own or have explicit written
 permission to test. Crawling or attacking systems without authorization is
 illegal in most jurisdictions. Default to polite rate limiting (`-delay`) and
 consider the load you place on a target. You alone are responsible for how you
@@ -38,15 +35,15 @@ use this tool.
 ## Install
 
 ```sh
-go install github.com/Yokai0l/cobweb/cmd/cobweb@latest
+go install github.com/Yokai0l/kyoshin/cmd/kyoshin@latest
 ```
 
 Or build from a clone:
 
 ```sh
-git clone https://github.com/Yokai0l/cobweb
-cd cobweb
-go build -o cobweb ./cmd/cobweb
+git clone https://github.com/Yokai0l/kyoshin
+cd kyoshin
+go build -o kyoshin ./cmd/kyoshin
 ```
 
 Requires Go 1.26+ to build from source. The committed `toolchain` directive
@@ -62,26 +59,26 @@ Against a lab target you control:
 
 ```sh
 # Typical run: the site's own vocabulary, lowercased, saved with tee
-cobweb -depth 2 -lower https://lab.example | tee site.txt
+kyoshin -depth 2 -lower https://lab.example | tee site.txt
 
 # Subtract words already in rockyou, keep the top 500 — the net-new vocabulary
-cobweb -depth 2 -lower -exclude rockyou.txt -top 500 https://lab.example | tee site.txt
+kyoshin -depth 2 -lower -exclude rockyou.txt -top 500 https://lab.example | tee site.txt
 
 # Lowercase, keep words with digits; write wordlist and emails to files
-cobweb -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.example
+kyoshin -depth 2 -lower -with-numbers -w site.txt -e emails.txt https://lab.example
 
 # See which words dominate the site (counts, not for piping)
-cobweb -depth 2 -count https://lab.example | head -30
+kyoshin -depth 2 -count https://lab.example | head -30
 
 # Pipe straight into hashcat's stdin candidate mode (note: no -r rules in this mode)
-cobweb -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt
+kyoshin -depth 3 https://lab.example | hashcat -a 0 -m 0 hashes.txt
 
 # To apply rules, write the list to a file first, then point hashcat at the file
-cobweb -depth 3 -w site.txt https://lab.example
+kyoshin -depth 3 -w site.txt https://lab.example
 hashcat -a 0 -m 0 hashes.txt site.txt -r rules/best64.rule
 ```
 
-`cobweb` prints the wordlist to **stdout** and a short progress/summary line to
+`kyoshin` prints the wordlist to **stdout** and a short progress/summary line to
 **stderr**, so a pipe stays clean.
 
 ## Flags
@@ -93,7 +90,7 @@ hashcat -a 0 -m 0 hashes.txt site.txt -r rules/best64.rule
 | `-workers` | `10` | Number of concurrent fetchers |
 | `-delay` | `0` | Politeness delay between requests, per worker (e.g. `200ms`) |
 | `-timeout` | `10s` | Per-request timeout |
-| `-ua` | `cobweb/0.8.0` | User-Agent header |
+| `-ua` | `kyoshin/1.0.0` | User-Agent header |
 | `-scope` | `domain` | `domain` (exact host) or `subdomains` (the registered domain and its subdomains) |
 | `-H` | — | Extra request header `"Name: Value"` (repeatable) |
 | `-proxy` | — | Outbound HTTP(S) proxy URL |
@@ -119,7 +116,7 @@ hashcat -a 0 -m 0 hashes.txt site.txt -r rules/best64.rule
 | `-years` | — | When mutating, years to append: range `2019-2026` or list `2023,2024` (default: the last ~10 years) |
 | `-version` | — | Print the version and exit |
 
-Run `cobweb -h` for the authoritative list. Ctrl-C stops the crawl gracefully
+Run `kyoshin -h` for the authoritative list. Ctrl-C stops the crawl gracefully
 and still emits whatever was collected so far.
 
 ## Cleaning the wordlist: the common-words blocklist
@@ -130,7 +127,7 @@ already in every off-the-shelf wordlist. The few genuinely useful terms (product
 names, codenames, in-house jargon) are buried in the noise, and mutating the
 whole pile just multiplies the garbage.
 
-cobweb's fix is deliberately simple, not a per-site score: **block the common
+kyoshin's fix is deliberately simple, not a per-site score: **block the common
 words.** Every crawled word that appears in a large built-in list of common
 English (≈10k frequency-ranked words, plus web-chrome terms like `nav`/`footer`
 and asset noise like `svg`/`aspx`) is dropped. What remains is the site's own
@@ -148,7 +145,7 @@ out of this for free:
 A real run against a 6-page demo site (`palisade.example`, a robotics company):
 
 ```sh
-cobweb -depth 1 -lower https://palisade.example
+kyoshin -depth 1 -lower https://palisade.example
 ```
 ```
 palisade swiftsort palletizing robotics conveyor zephyr warehouses
@@ -186,14 +183,14 @@ a smaller `-common` list if a target needs it.
 
 ## Usernames
 
-With `-u <file>`, cobweb also writes candidate usernames derived from the local
+With `-u <file>`, kyoshin also writes candidate usernames derived from the local
 part of every email it finds (`jane.doe@corp.example` → `jane.doe`; a `+tag`
 alias also yields the base mailbox). Pass real names with `-names` to
 additionally generate the common corporate formats — `first.last`, `flast`,
 `f.last`, `firstl`:
 
 ```sh
-cobweb -depth 2 -u users.txt -names "Jane Doe, John Smith" https://lab.example
+kyoshin -depth 2 -u users.txt -names "Jane Doe, John Smith" https://lab.example
 # users.txt (sorted): j.doe, j.smith, jane.doe, janed, jdoe, john.smith, johns, jsmith, …
 ```
 
@@ -221,7 +218,7 @@ every run of `N` consecutive words (an *n-gram*), frequency-ordered, so the real
 recurring terms rise to the top:
 
 ```sh
-cobweb -depth 2 -lower -phrases 2 -p phrases.txt https://lab.example
+kyoshin -depth 2 -lower -phrases 2 -p phrases.txt https://lab.example
 # phrases.txt (most frequent first):
 #   swift sort
 #   palletizer robotics
@@ -250,7 +247,7 @@ A cracker can then concatenate or re-case them (`swift sort` → `swiftsort`,
 
 ## Respecting robots.txt (`-robots`)
 
-By default `cobweb` **ignores** `robots.txt`. That is deliberate: `robots.txt`
+By default `kyoshin` **ignores** `robots.txt`. That is deliberate: `robots.txt`
 is an advisory convention for public search-engine crawlers, *not* an access
 control, and authorized security testing routinely needs the very paths a site
 asks crawlers to skip. Your authorization comes from the engagement, not from a
@@ -262,7 +259,7 @@ selects the matching `User-agent` group, and obeys its `Allow`/`Disallow` rules
 (the start URL included):
 
 ```sh
-cobweb -depth 2 -robots https://lab.example
+kyoshin -depth 2 -robots https://lab.example
 ```
 
 It **fails open**: a missing (`404`), unreachable, or `5xx` `robots.txt` lets
@@ -288,13 +285,13 @@ child sitemaps, 10 MiB per document). Off by default: it makes extra requests
 and can widen a crawl considerably.
 
 ```sh
-cobweb -depth 2 -sitemap https://lab.example
+kyoshin -depth 2 -sitemap https://lab.example
 ```
 
 ## Why by hand — not CeWL, not Colly
 
 **Not [CeWL](https://github.com/digininja/CeWL) / CeWLeR.** CeWL (Ruby) and
-CeWLeR (Python) are the established wordlist crawlers. Like them, `cobweb`
+CeWLeR (Python) are the established wordlist crawlers. Like them, `kyoshin`
 harvests words and multi-word phrases (`-phrases`, as CeWL's `--groups` does);
 **unlike** them it drops generic words against a built-in common-words blocklist
 and can subtract a baseline (`-exclude`) instead of only dumping every unique
@@ -302,7 +299,7 @@ word — see [Cleaning the wordlist](#cleaning-the-wordlist-the-common-words-blo
 It is also a single static binary you can drop on any box with no Ruby or Python
 runtime, cross-compiling to any target in one command. A finished Go crawler
 also exists ([`cyclone-github/spider`](https://github.com/cyclone-github/spider));
-`cobweb` is an independent, standard-library reimplementation.
+`kyoshin` is an independent, standard-library reimplementation.
 
 **Not [Colly](https://github.com/gocolly/colly) or any scraping framework.** The
 crawler is written by hand on `net/http` + `golang.org/x/net/html`. That is the
@@ -314,7 +311,7 @@ reasoning behind every non-obvious choice.
 
 ## Mutation (`-mutate`) — convenience, not a rule engine
 
-`cobweb` is **not** a hashcat/John-style rule engine, by design: those tools do
+`kyoshin` is **not** a hashcat/John-style rule engine, by design: those tools do
 candidate mutation far better and your hashes pipe into them anyway. As a
 convenience for quick, tool-free output, `-mutate` expands the wordlist with a
 few independent transformations of each word:
@@ -325,7 +322,7 @@ few independent transformations of each word:
 - common suffixes: `acme!`, `acme123`.
 
 ```sh
-cobweb -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0 hashes.txt
+kyoshin -depth 2 -mutate -years 2020-2026 https://lab.example | hashcat -a 0 -m 0 hashes.txt
 ```
 
 Each mutation is applied independently to the base word (no combinations) — for
@@ -339,7 +336,7 @@ go test -race ./...
 go vet ./...
 ```
 
-Layout: `cmd/cobweb` (CLI wiring), `internal/crawl` (the crawler), `internal/extract`
+Layout: `cmd/kyoshin` (CLI wiring), `internal/crawl` (the crawler), `internal/extract`
 (word, email, username and phrase extraction), `internal/blocklist` (the embedded
 common-words and web-chrome blocklists), `internal/output` (wordlist/email writers),
 `internal/mutate` (wordlist mutation), `internal/robots` (robots.txt parsing and
@@ -348,25 +345,30 @@ security reporting is in [`SECURITY.md`](SECURITY.md).
 
 ## Status
 
-Early development, `v0.8.0`. Implemented and tested: v1 (crawl, word/email
-extraction, output); username derivation (`-u`/`-names`) and optional mutation
-(`-mutate`); optional `robots.txt` support (`-robots`); multi-word phrase
-extraction (`-phrases`/`-p`); and the common-words blocklist that is the default
-wordlist behaviour (`-common` to override, `-exclude` to subtract a baseline,
-`-top` to cap). `v0.7.0` widened harvesting — HTML comments and inline JSON/JS
-string literals, optional `sitemap.xml` seeding (`-sitemap`). The earlier
-`-sort signal` TF-IDF ranker was removed in `v0.6.0` in favour of the blocklist.
+`v1.0.0`. Implemented and tested: v1 (crawl, word/email extraction, output);
+username derivation (`-u`/`-names`) and optional mutation (`-mutate`); optional
+`robots.txt` support (`-robots`); multi-word phrase extraction (`-phrases`/`-p`);
+and the common-words blocklist that is the default wordlist behaviour (`-common`
+to override, `-exclude` to subtract a baseline, `-top` to cap). `v0.7.0` widened
+harvesting — HTML comments and inline JSON/JS string literals, optional
+`sitemap.xml` seeding (`-sitemap`). The earlier `-sort signal` TF-IDF ranker was
+removed in `v0.6.0` in favour of the blocklist.
 
-`v0.8.0` is a 1.0-readiness hardening pass: emails/usernames are now also
-harvested from HTML comments and inline JS; credentials are stripped on an
-`https → http` downgrade redirect; an SSRF guard refuses private/loopback IPs
-for a public-hostname target (`-allow-private` to override); non-UTF-8 pages are
-decoded before parsing; a likely JavaScript-rendered (SPA) target now triggers a
-stderr warning instead of silently yielding a near-empty list; and the version
-is single-sourced behind `-version`. See [`CHANGELOG.md`](CHANGELOG.md) for the
-per-version summary and [`DECISIONS.md`](DECISIONS.md) for the reasoning.
+`v0.8.0` was a hardening pass: emails/usernames are now also harvested from HTML
+comments and inline JS; credentials are stripped on an `https → http` downgrade
+redirect; an SSRF guard refuses private/loopback IPs for a public-hostname
+target (`-allow-private` to override); non-UTF-8 pages are decoded before
+parsing; a likely JavaScript-rendered (SPA) target now triggers a stderr warning
+instead of silently yielding a near-empty list; and the version is
+single-sourced behind `-version`.
 
-Known coverage gaps: cobweb reads only server-delivered HTML and does not
+`v1.0.0` locks the name — the project was built under the working name *cobweb*
+(see [`DECISIONS.md`](DECISIONS.md)) — and adds a TTY-gated startup banner, a man
+page (`man/kyoshin.1`), and packaging (Homebrew, Scoop, Arch/AUR, Debian/Kali,
+and a GoReleaser config). See [`CHANGELOG.md`](CHANGELOG.md) for the per-version
+summary and [`DECISIONS.md`](DECISIONS.md) for the reasoning.
+
+Known coverage gaps: kyoshin reads only server-delivered HTML and does not
 execute JavaScript, so a fully client-rendered (SPA) site yields little — it now
 warns when it detects this. Legacy CJK charsets (Shift-JIS, GBK, EUC, Big5) are
 passed through undecoded, because full support would require a second external

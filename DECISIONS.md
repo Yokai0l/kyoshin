@@ -20,11 +20,13 @@ context → options → choice → why.
     partly true today. Does not change this build (clean reimplementation).
 - Choice: keep `cobweb` as the local working name for now; defer the rename.
   Nothing is being published — everything is built locally first — so the name
-  does not matter yet. The import path `github.com/Yokai0l/cobweb` is under
-  our own namespace and is safe regardless, and renaming before any publish is a
-  mechanical find/replace across a small tree.
+  does not matter yet. The import path was under our own namespace and safe
+  regardless, and renaming before any publish is a mechanical find/replace across
+  a small tree.
 - Why: there is no clash in the tool's real domain; the Go/Docker clashes only
   bite once we publish, and we are not publishing.
+- **Superseded (2026-12-12): renamed to `kyoshin`.** See "Rename to kyoshin" at
+  the end of this log for the final name, its clash check, and the rationale.
 
 ### Standard library over a scraping framework (no Colly)
 - Context: the crawler is the core of the whole tool.
@@ -49,7 +51,7 @@ context → options → choice → why.
   rule gets wrong. Everything else is standard library.
 
 ### Package layout
-- `cmd/cobweb` — main, flag parsing, wiring. `internal/crawl` — the crawler.
+- `cmd/kyoshin` — main, flag parsing, wiring. `internal/crawl` — the crawler.
   `internal/extract`, `internal/output`, `internal/mutate` — reserved for later
   stages (words, emails, writers, mutation). `internal/*` keeps the packages
   unimportable by other modules, which is correct for a single tool.
@@ -192,7 +194,7 @@ context → options → choice → why.
   want bare words, which is the default.
 
 ### Where results go
-- Wordlist: stdout by default (so `cobweb ... | hashcat` works), or the `-w`
+- Wordlist: stdout by default (so `kyoshin ... | hashcat` works), or the `-w`
   file. Emails: the `-e` file if given, otherwise a short stderr preview. This
   mirrors the wordlist (default stream, flag redirects to a file) and keeps
   stdout a clean wordlist regardless of email output.
@@ -240,7 +242,7 @@ context → options → choice → why.
   security work, shipping with known-reachable stdlib CVEs was not an option.
 
 ### Version string and tag are local
-- `cmd/cobweb` reports `0.1.0`. `v0.1.0` is created as a local annotated git tag
+- `cmd/kyoshin` reports `0.1.0`. `v0.1.0` is created as a local annotated git tag
   only; it is not pushed, consistent with the standing local-only constraint.
 
 ## 2026-12-09 — Stage 6 (v1.1): usernames (internal/extract + output)
@@ -347,7 +349,7 @@ context → options → choice → why.
   per-host ready-channel collapses concurrent workers to a single fetch.
 - 2xx → parse and apply. 4xx → no robots.txt, crawl freely. 5xx or a transport
   error → **fail open** (crawl all) with a stderr warning. RFC 9309 says to
-  treat a persistent 5xx as "disallow all"; cobweb deliberately does the
+  treat a persistent 5xx as "disallow all"; kyoshin deliberately does the
   opposite, because against an authorized target silently crawling nothing is
   the worse surprise, and the warning keeps the deviation visible.
 
@@ -416,7 +418,7 @@ context → options → choice → why.
   removal.
 - Chose (b): TF-IDF computed across the crawled pages. A word on every page
   (nav, footer, legal) gets a low IDF and sinks; a word concentrated on a few
-  pages rises. Why: it needs no corpus to ship or download, so cobweb stays a
+  pages rises. Why: it needs no corpus to ship or download, so kyoshin stays a
   single self-contained binary — the project's whole thesis. The trade-off,
   documented in the package doc, is that "distinctive" means *relative to this
   site*, not to general English; `-exclude` with a baseline list covers the
@@ -725,7 +727,7 @@ fixed before tagging:
 - **Sitemap scope-escape / SSRF (important).** Only PAGE URLs were scope-checked
   (in addPage). The sitemap DOCUMENT fetches were not: a `Sitemap:` directive in
   robots.txt, and a `<sitemapindex>` child `<loc>`, were fetched verbatim — so a
-  hostile or compromised sitemap could make cobweb GET an arbitrary host
+  hostile or compromised sitemap could make kyoshin GET an arbitrary host
   (169.254.169.254, an internal admin box, an attacker collector), carrying the
   target's configured User-Agent and `-H` headers (e.g. Authorization/Cookie)
   off-origin. Fix: a new `inScopeDoc` resolves every directive/child URL against
@@ -778,10 +780,10 @@ focused commit with a teeth-bearing test and the full local gate green.
   the standard auth set when it sees https→http, and logs the strip.
 
 ### SSRF guard: refuse private IPs for a public-hostname target (A2)
-- cobweb follows links and (with `-sitemap`) sitemap locs, resolving whatever
+- kyoshin follows links and (with `-sitemap`) sitemap locs, resolving whatever
   host they name. A public hostname that resolves — or rebinds via DNS — to a
   private, loopback, link-local or cloud-metadata address (169.254.169.254) could
-  make cobweb fetch an internal service while carrying the target's `-H` headers.
+  make kyoshin fetch an internal service while carrying the target's `-H` headers.
   A guarded `DialContext` now resolves each dialled host and refuses any
   non-public IP. It is installed ONLY when the start target is a public hostname
   and no proxy is set — localhost/IP lab targets and `-proxy` runs are
@@ -803,7 +805,7 @@ focused commit with a teeth-bearing test and the full local gate green.
   the owner to override if a future engagement needs CJK.
 
 ### Warn on likely JavaScript (SPA) targets
-- cobweb reads only server-delivered HTML and does not execute JavaScript, so a
+- kyoshin reads only server-delivered HTML and does not execute JavaScript, so a
   React/Vue/Angular shell yields an almost-empty body. Rather than silently emit
   a tiny list, the run now sums readable words across the crawl and prints a
   one-line stderr warning when pages were fetched but under 20 words were found.
@@ -893,5 +895,35 @@ Documented, not changed: the charset decoder does not consult an in-document
 declares its encoding solely in a meta tag is passed through as UTF-8 — the same
 class as the intentional CJK passthrough, negligible for real targets. And
 `resolveVersion` rejects a `vN.N.N+incompatible` build-info version (falls back
-to the compiled-in var); cobweb uses a normal module path, so that form does not
+to the compiled-in var); kyoshin uses a normal module path, so that form does not
 arise in practice.
+
+## 2026-12-12 — Rename to kyoshin (1.0 readiness)
+
+### Final name: "kyoshin"
+- Context: with the technicality finished and 1.0 in sight, the `cobweb` working
+  name had to be resolved before publishing. `cobweb` is taken in exactly the
+  places a publish surfaces — the Go module ecosystem (three existing `cobweb`
+  repos) and Docker Hub — even though the pentest-wordlist domain itself is clear.
+- Options weighed: Latin/Greek (aranea, tela, rete, indago, mitos), Japanese
+  spider words (kumo, jorogumo, kumonosu), coinages (kumoshin, kumoka), and
+  cool-sounding words chosen mainly for mouthfeel (hibana, kyoshin).
+- Choice: **kyoshin.**
+- Why:
+  - **Clear to own.** A GitHub / pkg.go.dev / Docker Hub clash check found no
+    tool, repo, or image named `kyoshin`; the only match is an unrelated Japanese
+    education company, which does not collide with a security CLI. This is the
+    exact problem that ruled out `cobweb` and `kumo`.
+  - **Meaning.** `kyoshin` (きょうしん) is a real Japanese reading spanning two
+    kanji — 共振 ("resonance / sympathetic vibration") and 狂信 ("fanaticism").
+    We lean on 共振: a crawler that picks up a target's own vocabulary and
+    amplifies it into a wordlist is, loosely, resonance.
+  - **Ergonomics.** Short, lowercase, two clean syllables; easy to say and type
+    as a command.
+- Mechanics: module path `github.com/Yokai0l/cobweb` →
+  `github.com/Yokai0l/kyoshin`; `cmd/cobweb` → `cmd/kyoshin`; binary, flag
+  set, User-Agent default, usage text, robots product token, and all docs
+  updated. The local working-directory name is cosmetic and left to the operator.
+- Related: the startup banner (`cmd/kyoshin/banner.go` + embedded `banner.txt`),
+  man page (`man/kyoshin.1`), and packaging were added as part of the same 1.0
+  push.

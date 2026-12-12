@@ -1,0 +1,9 @@
+
+  █   █  █   █   ███    ████  █   █  ███  █   █
+  █  █    █ █   █   █  █      █   █   █   ██  █
+  ███      █    █   █   ███   █████   █   █ █ █
+  █  █     █    █   █      █  █   █   █   █  ██
+  █   █    █     ███   ████   █   █  ███  █   █
+
+  蜘蛛 · 共振   kyoshin — custom wordlist crawler
+  authorized security testing only · feeds hashcat / john

@@ -1,10 +1,10 @@
 // Package robots implements just enough of the Robots Exclusion Protocol
-// (RFC 9309) for cobweb to honour a site's robots.txt when the operator asks it
+// (RFC 9309) for kyoshin to honour a site's robots.txt when the operator asks it
 // to with -robots.
 //
 // It is deliberately opt-in. robots.txt is an advisory crawling convention, not
 // an access-control mechanism, and an authorized penetration test often needs
-// to reach exactly the paths a site asks public crawlers to skip. cobweb
+// to reach exactly the paths a site asks public crawlers to skip. kyoshin
 // therefore ignores robots.txt by default and consults it only when told to,
 // choosing in that case to behave as a polite citizen.
 //

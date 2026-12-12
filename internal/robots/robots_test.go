@@ -40,20 +40,20 @@ func TestUserAgentGroupSelection(t *testing.T) {
 	const body = `User-agent: *
 Disallow: /
 
-User-agent: cob
+User-agent: kyo
 Disallow: /nope
 
-User-agent: cobweb
+User-agent: kyoshin
 Disallow: /secret
 `
-	// "cobweb" is the longest User-agent prefix of our token, beating "cob" and
+	// "kyoshin" is the longest User-agent prefix of our token, beating "kyo" and
 	// "*"; only that group applies.
-	r := ParseRules([]byte(body), "cobweb/0.3.0")
+	r := ParseRules([]byte(body), "kyoshin/0.3.0")
 	if r.Allowed("/secret") {
-		t.Error("cobweb group should disallow /secret")
+		t.Error("kyoshin group should disallow /secret")
 	}
 	if !r.Allowed("/nope") {
-		t.Error("the 'cob' group must not apply once 'cobweb' matches")
+		t.Error("the 'kyo' group must not apply once 'kyoshin' matches")
 	}
 	if !r.Allowed("/anything") {
 		t.Error("the '*' Disallow: / must not apply once a specific group matches")
@@ -82,12 +82,12 @@ func TestEmptyDisallowAllowsEverything(t *testing.T) {
 
 func TestDirectiveCaseCommentsAndGroupedAgents(t *testing.T) {
 	const body = `UseR-AgenT: alpha
-User-agent: cobweb      # grouped: both agents share the rule below
+User-agent: kyoshin      # grouped: both agents share the rule below
 DISALLOW: /x            # a trailing comment is stripped
 Sitemap: http://x.test/sitemap.xml
 Disallow: /y
 `
-	r := ParseRules([]byte(body), "cobweb")
+	r := ParseRules([]byte(body), "kyoshin")
 	if r.Allowed("/x") {
 		t.Error("grouped User-agent lines should share the Disallow for /x")
 	}
@@ -129,7 +129,7 @@ func TestNilAndEmptyRulesAllowAll(t *testing.T) {
 func TestLeadingBOMIsIgnored(t *testing.T) {
 	// A UTF-8 BOM (common from Notepad / some CMS exports) must not void the
 	// file. RFC 9309 §2.3 requires crawlers to ignore a leading BOM.
-	r := ParseRules(append([]byte{0xEF, 0xBB, 0xBF}, "User-agent: *\nDisallow: /admin\n"...), "cobweb/0.3.0")
+	r := ParseRules(append([]byte{0xEF, 0xBB, 0xBF}, "User-agent: *\nDisallow: /admin\n"...), "kyoshin/0.3.0")
 	if r.Allowed("/admin") {
 		t.Error("a BOM-prefixed robots.txt should still disallow /admin")
 	}
@@ -173,11 +173,11 @@ func TestNonASCIIRuleMatchesEncodedPath(t *testing.T) {
 
 func TestProductToken(t *testing.T) {
 	cases := map[string]string{
-		"cobweb/0.3.0":       "cobweb",
-		"Cobweb":             "cobweb",
-		"cobweb (+http://x)": "cobweb",
-		"  spaced/1 ":        "spaced",
-		"":                   "",
+		"kyoshin/0.3.0":       "kyoshin",
+		"Kyoshin":             "kyoshin",
+		"kyoshin (+http://x)": "kyoshin",
+		"  spaced/1 ":         "spaced",
+		"":                    "",
 	}
 	for in, want := range cases {
 		if got := productToken(in); got != want {

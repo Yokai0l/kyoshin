@@ -1,6 +1,6 @@
-# Compiled binary (built with `go build -o cobweb ./cmd/cobweb`)
-/cobweb
-/cobweb.exe
+# Compiled binary (built with `go build -o kyoshin ./cmd/kyoshin`)
+/kyoshin
+/kyoshin.exe
 *.exe
 *.test
 

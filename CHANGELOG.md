@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to cobweb are recorded here. The format follows
+All notable changes to kyoshin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); from 1.0 the project
 will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -21,7 +21,7 @@ A 1.0-readiness hardening pass: correctness, safety, and release plumbing.
 - `-allow-private` flag to override the new SSRF guard when a public-hostname
   target legitimately resolves to a private IP.
 - A stderr warning when a target looks like a client-rendered JavaScript app
-  (SPA): cobweb reads only server-delivered HTML, so it now says so instead of
+  (SPA): kyoshin reads only server-delivered HTML, so it now says so instead of
   quietly emitting a near-empty wordlist.
 - `darwin/amd64` (Intel Mac) in the cross-compile matrix — five targets total.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -230,7 +231,7 @@ func TestSPALikely(t *testing.T) {
 
 func TestRunWarnsOnLikelySPA(t *testing.T) {
 	// A JS shell: a title, an empty root div, an external bundle — no
-	// server-rendered body text. cobweb cannot run the script, so it should warn.
+	// server-rendered body text. kyoshin cannot run the script, so it should warn.
 	shell := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, `<html><head><title>App</title></head><body>`+
@@ -918,5 +919,38 @@ func TestRunRespectsRobotsFlag(t *testing.T) {
 	// The crawl banner notes that robots is active.
 	if !strings.Contains(errb.String(), "robots=on") {
 		t.Errorf("-robots: expected the banner to note robots=on; got:\n%s", errb.String())
+	}
+}
+
+func TestPrintBannerOnlyOnTTY(t *testing.T) {
+	// A non-*os.File writer (the test, and the piped-stdout case) must never
+	// receive the banner — otherwise a piped wordlist would be corrupted.
+	var buf bytes.Buffer
+	printBanner(&buf)
+	if buf.Len() != 0 {
+		t.Errorf("printBanner wrote to a non-terminal writer: %q", buf.String())
+	}
+
+	// A real *os.File that is a pipe (not a TTY) must also stay silent, so a
+	// redirected stderr never corrupts downstream output either.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	printBanner(w)
+	_ = w.Close()
+	got, _ := io.ReadAll(r)
+	if len(got) != 0 {
+		t.Errorf("printBanner wrote to a non-TTY pipe: %q", got)
+	}
+}
+
+func TestBannerEmbedded(t *testing.T) {
+	if strings.TrimSpace(bannerArt) == "" {
+		t.Fatal("banner.txt did not embed (bannerArt is empty)")
+	}
+	if !strings.Contains(bannerArt, "kyoshin") {
+		t.Errorf("banner should mention the tool name; got:\n%s", bannerArt)
 	}
 }

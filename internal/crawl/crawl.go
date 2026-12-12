@@ -1,4 +1,4 @@
-// Package crawl is cobweb's core: a small, dependency-light web crawler built
+// Package crawl is kyoshin's core: a small, dependency-light web crawler built
 // directly on the Go standard library (plus golang.org/x/net for HTML parsing
 // and public-suffix lookups). It fetches pages starting from a seed URL, stays
 // inside a configured scope and link depth, visits each URL at most once, and
@@ -28,7 +28,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Yokai0l/cobweb/internal/robots"
+	"github.com/Yokai0l/kyoshin/internal/robots"
 )
 
 // maxBodyBytes caps how much of any single response we read into the parser. It
@@ -40,7 +40,7 @@ const maxBodyBytes = 10 << 20 // 10 MiB
 // crawlers to parse at least 500 KiB, which this comfortably covers.
 const maxRobotsBytes = 512 << 10
 
-// Config is the full set of knobs for one crawl. cmd/cobweb fills it from CLI
+// Config is the full set of knobs for one crawl. cmd/kyoshin fills it from CLI
 // flags; New applies sane floors so that even a nearly-empty Config runs.
 type Config struct {
 	StartURL  string
@@ -134,7 +134,7 @@ func New(cfg Config) (*Crawler, error) {
 		cfg.Depth = 0
 	}
 	if cfg.UserAgent == "" {
-		cfg.UserAgent = "cobweb"
+		cfg.UserAgent = "kyoshin"
 	}
 
 	sc, err := newScope(cfg.StartURL, cfg.Scope)

@@ -7,7 +7,7 @@ import (
 )
 
 // Fetcher retrieves a robots.txt, returning the response body, the HTTP status
-// code, and any transport error. cobweb's crawler supplies one backed by its
+// code, and any transport error. kyoshin's crawler supplies one backed by its
 // own HTTP client, so robots.txt fetches share the crawl's User-Agent, timeout,
 // proxy and TLS settings.
 type Fetcher func(ctx context.Context, robotsURL string) (body []byte, status int, err error)
@@ -48,7 +48,7 @@ func NewCache(userAgent string, fetch Fetcher, logf func(format string, args ...
 // Allowed reports whether u may be fetched under its host's robots.txt. The
 // first call for a host fetches and parses that host's robots.txt; later calls
 // reuse the cached result. On any fetch failure it fails open (returns true):
-// cobweb runs against targets you are authorized to test, so a missing or
+// kyoshin runs against targets you are authorized to test, so a missing or
 // broken robots.txt must never silently halt the crawl.
 func (c *Cache) Allowed(ctx context.Context, u *url.URL) bool {
 	key := u.Scheme + "://" + u.Host // Host carries the port, so :8080 is its own key
@@ -88,7 +88,7 @@ func (c *Cache) load(ctx context.Context, scheme, host string, e *hostEntry) {
 		// No robots.txt, or it is itself access-restricted: the protocol says
 		// crawl freely.
 	case status >= 500:
-		// RFC 9309 says to treat a persistent 5xx as "disallow all". cobweb
+		// RFC 9309 says to treat a persistent 5xx as "disallow all". kyoshin
 		// deliberately does the opposite and fetches all: against an authorized
 		// target, silently crawling nothing is the worse surprise, and the
 		// warning keeps the choice visible. See DECISIONS.md.

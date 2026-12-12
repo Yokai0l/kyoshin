@@ -176,7 +176,7 @@ func selectGroup(groups []*agentGroup, token string) []rawRule {
 }
 
 // productToken extracts the bare product token from a User-Agent header:
-// "cobweb/0.3.0 (+url)" -> "cobweb", lowercased. robots.txt matches against
+// "kyoshin/0.3.0 (+url)" -> "kyoshin", lowercased. robots.txt matches against
 // this token, not the full header.
 func productToken(userAgent string) string {
 	t := strings.ToLower(strings.TrimSpace(userAgent))

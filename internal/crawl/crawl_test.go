@@ -443,7 +443,7 @@ func TestCheckRedirectStripsCredentialsOnSchemeDowngrade(t *testing.T) {
 	req.Header.Set("Cookie", "session=secret")
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("X-Api-Key", "k")
-	req.Header.Set("User-Agent", "cobweb/test")
+	req.Header.Set("User-Agent", "kyoshin/test")
 	prev, _ := http.NewRequest(http.MethodGet, "https://example.com/", nil)
 
 	if err := c.checkRedirect(req, []*http.Request{prev}); err != nil {

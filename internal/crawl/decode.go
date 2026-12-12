@@ -4,7 +4,7 @@
 // a wordlist is after — turned into replacement runes.
 //
 // The full solution (golang.org/x/net/html/charset) pulls in golang.org/x/text,
-// a second external module cobweb deliberately does not depend on. So this is a
+// a second external module kyoshin deliberately does not depend on. So this is a
 // stdlib-only decoder covering the encodings that need no charset tables:
 // UTF-8, UTF-16 (BOM or explicit label), ISO-8859-1/Latin-1, and Windows-1252.
 // A legacy CJK charset (Shift-JIS, GBK, EUC, Big5) is passed through unchanged —

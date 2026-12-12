@@ -21,7 +21,7 @@ func TestCacheAppliesRules(t *testing.T) {
 	fetch := func(_ context.Context, _ string) ([]byte, int, error) {
 		return []byte("User-agent: *\nDisallow: /private/\n"), 200, nil
 	}
-	c := NewCache("cobweb/0.3.0", fetch, nil)
+	c := NewCache("kyoshin/0.3.0", fetch, nil)
 	if c.Allowed(context.Background(), mustURL(t, "http://x.test/private/page")) {
 		t.Error("/private/page should be disallowed")
 	}

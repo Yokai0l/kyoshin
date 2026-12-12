@@ -1,4 +1,4 @@
-module github.com/Yokai0l/cobweb
+module github.com/Yokai0l/kyoshin
 
 go 1.26.0
 

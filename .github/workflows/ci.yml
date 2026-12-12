@@ -64,4 +64,4 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go build -o /dev/null ./cmd/cobweb
+        run: go build -o /dev/null ./cmd/kyoshin
