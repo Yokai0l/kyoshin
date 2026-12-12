@@ -22,9 +22,12 @@ name *cobweb*; see [`DECISIONS.md`](DECISIONS.md) for the rename rationale.)
   robots.txt product token are now `kyoshin`.
 
 ### Added
-- A startup banner (block wordmark) printed to stderr on an interactive TTY
-  only — never when output is piped, so the stdout wordlist stays byte-clean.
-  Honors `NO_COLOR`. The art is an embedded file and trivial to replace.
+- A startup banner (ASCII spider portrait + block wordmark) printed to stderr on
+  an interactive TTY only — never when output is piped, so the stdout wordlist
+  stays byte-clean. Honors `NO_COLOR`. The art is an embedded file and trivial
+  to replace.
+- Running `kyoshin` with no arguments prints the banner and a short usage hint
+  (exit 0) instead of erroring; `-h` still prints the full flag list.
 - A man page, `man/kyoshin.1`, installed by the packages (`man kyoshin`).
 - Packaging via GoReleaser: Homebrew, Scoop, Arch/AUR, and `.deb`/`.rpm`, plus a
   tag-triggered GitHub release workflow. Five static (`CGO_ENABLED=0`) targets:

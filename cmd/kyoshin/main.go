@@ -185,8 +185,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	rest := fs.Args()
-	if len(rest) != 1 {
-		fmt.Fprint(stderr, "error: exactly one start URL is required\n\n")
+	switch {
+	case len(rest) == 0:
+		// Bare invocation: a welcome splash (banner, what it is, where to go
+		// next) — deliberately NOT the full -h usage. Asking "what is this?" is
+		// not an error, so exit 0.
+		printSplash(stderr, ver)
+		return 0
+	case len(rest) > 1:
+		fmt.Fprint(stderr, "error: expected exactly one start URL\n\n")
 		fs.Usage()
 		return 2
 	}

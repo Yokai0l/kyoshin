@@ -7,6 +7,8 @@ kyoshin \- custom password-wordlist crawler for authorized security testing
 .B kyoshin
 [\fIflags\fR]
 .I start-url
+.br
+.B kyoshin
 .SH DESCRIPTION
 .B kyoshin
 crawls a website you are authorized to test and builds a wordlist from the
@@ -29,6 +31,12 @@ warns when it detects this.
 .B kyoshin
 depends only on the Go standard library and
 .IR golang.org/x/net .
+.PP
+Run
+.B kyoshin
+with no arguments to print the startup banner and a brief usage hint; use
+.B \-h
+for the full option list.
 .SH "AUTHORIZED USE ONLY"
 Run
 .B kyoshin
@@ -212,7 +220,7 @@ stop (whatever was collected is still printed).
 A runtime error (network or I/O).
 .TP
 .B 2
-A usage error (an invalid flag or a missing start URL).
+A usage error (an invalid flag, or more than one start URL).
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR

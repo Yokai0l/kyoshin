@@ -43,13 +43,34 @@ func TestHeaderFlagSet(t *testing.T) {
 	}
 }
 
-func TestRunRequiresExactlyOneURL(t *testing.T) {
+func TestRunNoArgsShowsSplash(t *testing.T) {
 	var out, errb strings.Builder
-	if code := run(context.Background(), nil, &out, &errb); code != 2 {
-		t.Errorf("no URL: exit = %d, want 2", code)
+	code := run(context.Background(), nil, &out, &errb)
+	if code != 0 {
+		t.Fatalf("no args: exit = %d, want 0; stderr:\n%s", code, errb.String())
+	}
+	// The splash is informational; the wordlist channel (stdout) must stay empty.
+	if out.Len() != 0 {
+		t.Errorf("no args: stdout must stay empty, got:\n%s", out.String())
+	}
+	se := errb.String()
+	if !strings.Contains(se, "kyoshin") || !strings.Contains(se, "-h") {
+		t.Errorf("splash should name the tool and point at -h, got:\n%s", se)
+	}
+	// It must NOT be the -h dump: no "Flags:" header, no flag definitions leaking in.
+	if strings.Contains(se, "Flags:") || strings.Contains(se, "-mutate") {
+		t.Errorf("splash leaked the full -h usage, got:\n%s", se)
+	}
+}
+
+func TestRunTooManyURLsIsUsageError(t *testing.T) {
+	var out, errb strings.Builder
+	code := run(context.Background(), []string{"https://a.example", "https://b.example"}, &out, &errb)
+	if code != 2 {
+		t.Fatalf("two URLs: exit = %d, want 2", code)
 	}
 	if !strings.Contains(errb.String(), "start URL") {
-		t.Errorf("expected a usage/error message mentioning the start URL, got:\n%s", errb.String())
+		t.Errorf("expected a usage error mentioning the start URL, got:\n%s", errb.String())
 	}
 }
 

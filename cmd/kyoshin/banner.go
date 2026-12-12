@@ -35,6 +35,18 @@ func printBanner(w io.Writer) {
 	fmt.Fprintln(w, art)
 }
 
+// printSplash is the bare-invocation welcome screen: the banner, the tool name
+// and version, and the two things you most likely want to do next. It is
+// intentionally not the -h usage dump — it introduces kyoshin and points at -h
+// for the full flag list. The banner itself is still TTY-gated (printBanner),
+// so a non-terminal splash degrades to just the text lines below.
+func printSplash(w io.Writer, ver string) {
+	printBanner(w)
+	fmt.Fprintf(w, "kyoshin %s\n\n", ver)
+	fmt.Fprint(w, "  kyoshin <url>     crawl a site you're authorized to test → wordlist on stdout\n")
+	fmt.Fprint(w, "  kyoshin -h        full usage and flags\n")
+}
+
 // isTerminal reports whether f is attached to a character device (a TTY). It
 // uses only the standard library: golang.org/x/term would pull in a second
 // external module, which this tool deliberately does not depend on.
