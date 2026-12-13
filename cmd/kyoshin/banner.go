@@ -43,7 +43,7 @@ func printBanner(w io.Writer) {
 func printSplash(w io.Writer, ver string) {
 	printBanner(w)
 	fmt.Fprintf(w, "kyoshin %s\n\n", ver)
-	fmt.Fprint(w, "  kyoshin <url>     crawl a site you're authorized to test → wordlist on stdout\n")
+	fmt.Fprint(w, "  kyoshin <url>     crawl a site → wordlist on stdout\n")
 	fmt.Fprint(w, "  kyoshin -h        full usage and flags\n")
 }
 

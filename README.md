@@ -377,7 +377,3 @@ dependency (`golang.org/x/text`) that the single-dependency rule excludes.
 ## License
 
 [Apache-2.0](LICENSE).
-
----
-
-

@@ -82,9 +82,6 @@ func spaLikely(visibleWords, pages int) bool {
 	return pages > 0 && visibleWords/pages < spaMinWordsPerPage
 }
 
-const authorizedUseNotice = "kyoshin is for AUTHORIZED security testing only. " +
-	"Crawl systems you own or have explicit permission to test."
-
 func main() {
 	// Bind SIGINT to a context so Ctrl-C stops the crawl gracefully instead of
 	// killing the process and losing everything collected so far.
@@ -167,7 +164,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "kyoshin %s — custom wordlist crawler\n\n", ver)
-		fmt.Fprintf(stderr, "%s\n\n", authorizedUseNotice)
 		fmt.Fprintf(stderr, "Usage:\n  kyoshin [flags] <start-url>\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
