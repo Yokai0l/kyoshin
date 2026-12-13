@@ -1,5 +1,54 @@
 # kyoshin
 
+```
+                              ⢀⢔⠿⠋⠡⠚⡝⢋⣤⡾⠛⠉⠉⠉⠙⢿⣿⣴⢶⣬⡓⢌⠙⢳⢤⡀
+                             ⣰⣵⠋ ⠈ ⢀ ⠠⠉ ⢀⢖⠍⣠⣶⣶⢾⣋⡙⠂⠙   ⢽⡗⣄
+                            ⣰⣯⡥  ⢀⠇⢀⡌⢠⠊ ⠁ ⠼⢉⠋⠠⡲⢯⢿⡄   ⠢ ⠙⢾⡄
+                         ⠠⣀⣸⡡⠛⣁⣀⣴⠏⠈⡪   ⠐ ⡄⡂  ⣰⣿⣾⡄⠇ ⢀  ⠈⢂⠹⣿⣆
+                          ⣼⣫⡶⡻⠋⠘⠜  ⢰⠛⢠⠁     ⠠⠁  ⠹⡄⡀⢀⢡⡀⢸⡄⢠⢹⡌⡧⡀
+                        ⣠⢾⡛⣿⡜⢐ ⠷⣁⣤⠲⠁⢠⠉⢘⠙ ⢆  ⡐    ⢡⡀⠈⠗⣙⠂⠅⢚⣟⣧⠁⠇
+                       ⡸⠁⣿⢘⡟⢀⡟⢾⡟⠁⡇ ⣰⠋⢀⡾⡇ ⠰ ⠰⠇   ⠐⠁⠑⡀ ⣹⣣⡰⣤⠉⣷⣧⡤⠔
+                      ⢀  ⢏⣿⡲⠙⠠⣨⣶⡂⠅⣴⡯⡴⢧⣤⣅  ⣸ ⣀⣤⣤⢶⠒⠋⠉⢱ ⢰⣿⣿⡍⣿⣾⣬
+                       ⠉⠛⢏⣇⢾⣹⢿⣿⣛⣶⠰⣿⣖⣷⣤⣽⣿⣧⣄⠘⣞⠍⠐⠵⣾⣶⣴⣯⡽⡇⣾⣵⣿⣯⢸⢛⣷
+                         ⢺⠉⢻⡯⢸⣿⢛⣧⠐⣯⠙⠛⠉⠉ ⠁⠹⠥⣈⢤   ⠈⠉⠁⣸⢣⠿⢇⢘⡿⣿⡀⠋
+                         ⠘⢄⠘⢿⣾⣿⡜⣼⣵⣱⡀    ⠈⠈⠁ ⠁      ⢲⡼⠛⣣⡟⡇⠏
+                            ⠩⣏⠻⣿⣦⣈⣣⠁               ⢢⣧⣴⣿⠈⠈
+                             ⠈⢁⠾⡟⢿⣿⣆      ⠉        ⣾⣿⢻⠋⠑
+                                ⠑⣸⣿⡻⣦⡀ ⠐⠒⠒⠒⠒⠚⠓⠊⠁ ⢀⣼⣿⡾⢄
+         ⢠⣴⣒⣂⣒⠒⣒⣒⣖⣦⡄            ⠉⠁⢱⡿⣿⠙⢦⡀   ⠈   ⢀⡴⠋⣸⣯⠃
+        ⢀⣿⣧⠉⠇   ⢸⣿⢸⣷⡀              ⡸⣿ ⠈⠻⣦⣀   ⢀⣴⠟⠁ ⣟⠌⠁
+        ⣾⣿⡍⢰⣴  ⢠⠘⣿⣿⣿⣧              ⢀⠅⠁  ⡈⠙⢷⣶⣶⠟⢁⡀ ⠂⢹⡄
+       ⢸⣿⣿⣿⠇⠿ ⢡⣴⣿⣿⡏⠻⣿⡆            ⣠⡟⠘⣦⣀ ⠉⠘⢦⠘⠁⡀ ⠁⢀⣠⡎⢻⣆
+       ⢸⣋⠿⠛⠻⠿⠭⠭⠭⠹⠟⠣⡞⣻⡇          ⢀⣴⠃⠃⣤⣽⡄⠱⠤⠄⢈⣇⣘⡀⠤⠤⠅⣿⣤⢈⠘⢦⡀
+       ⠈⢻⣄⢧⡀    ⢀⣦⡄⣰⠟         ⢀⡴⠻⠁ ⢹⣯⠙⡙⠲⢲⡬⡀⠛⠛⢄⣴⠒⢊⠋⠹⣾ ⠈⢳⣦⡀
+         ⠙⠳⢤⣀⣀⣀⣴⣿⡿⠞⠋      ⢀⣠⣴⡾⠋   ⢠⣽⡏⢀⢀⡠⢊⡾⠊⡞⢧⠈⣎⠲⡁ ⢀⣿⡆  ⠋⠻⣷⣦⣄⡀
+        ⢀⣀⣀⣀⣀⣻⣿⡏     ⢀⣀⣤⣶⣿⠟⣻⠟     ⣼⡇⣃⢠⠊⢀⣞⡴⢸⠇⣘ ⡽⡄⠘⣄⢸⢺⣵     ⠱⣍⠻⢷⣦⣄⣀
+      ⢀⣴⠏⠙⠛⠛⠻⠟⠛⣷⣤⣠⣴⣶⣿⣿⡿⠛⠛⢁⡾⠃    ⣀⠞⢁⠂⢸⠈⠻⡨⢊⡇⢸⠈⠁⡀⢹⣎⣜⠝⠘ ⡏⠳⣄    ⠈⢣⡀⠙⠟⠿⣿⣶⣤⣄⣀
+    ⢀⣴⠟⢁⣀⣤⣴⣶⢤⣄⣶⡶⠶⡿⠛⠋⠉   ⠐⠻⢤⣄  ⢀⡴⠁ ⢸  ⡇  ⢰⠂⡚  ⡇⢸   ⠇ ⠃ ⠈⢦⡀  ⣀⡴⠟    ⢻⠛⠿⢿⣿⣷⣶⣴⣶⣄
+   ⣼⡿⠷⠛⣿⠿⢛⣋⣁⡘⠻⢿⣶⡀     ⢶⣶⣶⠤⠤⣬⣗⡤⠋   ⢸  ⠐⡀ ⣈⡋⡇⢀⡀⡟⣜⡆ ⡈  ⠁   ⠙⢤⣚⡥⠤⢴⠶⣶⠆⡘⢄⣶⡠⢃⠈⠉⠟⣹⠟⢻⡄
+   ⣿⢀⣴⣞⢙⣿⡿⠟⠟⠻⣷⣦⡀⢱⡄    ⠸⡇          ⠠   ⢁ ⡇⠁⡇  ⢰⠞⢣⢀⠁  ⢸          ⡼ ⡨⢕⣿⡪⢅  ⢀⡟ ⢸⡇
+   ⣿⣎⣀⣿⣴⠶⣶⣶⣶⡶⣌⡙⢳⡀⠁     ⢳⡀         ⣆   ⠈⢳  ⠁  ⢸ ⠸⠆   ⢸         ⢰⠃ ⢁⠇⠛⠸⡈  ⣨  ⠸⣧
+   ⣯⢽⣿⢯⠹⣶⠎⠉  ⢈⣷⠈⠓ ⡀    ⠘⣧         ⢥    ⢸⣀⠴   ⠘ ⠠⡀   ⡘        ⢠⡏⡀⢴⠷     ⢠⠃   ⣿
+   ⡿⠇⢁⠇⠃⢉⣅⡆   ⣿⡀  ⠁     ⠸⡇        ⡞⢳⡀  ⠘⠘⣄  ⡀⢠⡀ ⡇  ⡰⣿       ⢀⣿⠈ ⡘⡠⢓⡛   ⡞    ⢸⡄
+  ⢰⡇    ⣾⣟⣀⣠⣤⡼⣿⠧⣤⣄⣀⡀     ⠹⡄       ⡇ ⠙⢦⣀  ⠈⢤⠈⢡⠂⠧⢄⡇⣀⠜⠁⠰       ⣼⣅⢤⡼⠤⠖⠛⠻⠃ ⢰⠁    ⣸⡇
+  ⢼⠇   ⡰⣍⠈⠉⠛⡟⠚⠛⠛⠛⠛⠋⠁      ⢻⡄⡀    ⢀⡇   ⠉⠳⣄⡀⢈⣶⠁  ⣠⠿⠃  ⠄      ⣼⠁    ⣀⡀⣔  ⡀    ⣠⡟⡏
+ ⢀⣼⠃ ⢀⠴⡘⠾⣧  ⡗              ⢳⣄     ⡇     ⠈⠙⡶⠁⣠⡴⠻⠋    ⠇     ⣴⠃    ⠉  ⠋ ⠐    ⣰⠋⢠⠃
+⢀⡾⣾⣀⡠⠐⠈ ⢀⠻⡄⢸⠁⢀ ⢀   ⢀⡄       ⢻⡄   ⢐⡇      ⠈⣵⡟⣍       ⡆    ⣰⠇            ⢀⣠⡶⠃ ⣾
+⢸⡀⠇⡍   ⡠⠎ ⢧⢀⣴⠋ ⠈⠙⠦ ⠰⡇        ⠹⡄  ⠨⡇       ⠈⠛⠋       ⡇   ⢰⠏        ⣀  ⠁⡴⠟⠉⠹⡄ ⢸⡀
+⠘⣿⣼⣆⢸⢆⣴⡟  ⢸⡎⠁      ⠈⡇     ⢠⣶⣦ ⠹⡄  ⡗         ⡀      ⢠⣇  ⢠⠏⢠⣶⡄     ⢠⡇       ⠙⡄⣸
+
+  ▒   ▒  ▒   ▒   ▒▒▒    ▒▒▒▒  ▒   ▒  ▒▒▒  ▒   ▒
+  ▒  ▒    ▒ ▒   ▒   ▒  ▒      ▒   ▒   ▒   ▒▒  ▒
+  ▒▒▒      ▒    ▒   ▒   ▒▒▒   ▒▒▒▒▒   ▒   ▒ ▒ ▒
+  ▒  ▒     ▒    ▒   ▒      ▒  ▒   ▒   ▒   ▒  ▒▒
+  ▒   ▒    ▒     ▒▒▒   ▒▒▒▒   ▒   ▒  ▒▒▒  ▒   ▒
+
+  蜘蛛 · 共振   kyoshin — custom wordlist crawler
+  feeds hashcat / john
+```
+
+*蜘蛛 (kumo, "spider") · 共振 (kyoshin, "resonance") — a crawler tuned to a site's own vocabulary.*
+
 `kyoshin` crawls a website you are authorized to test and builds a custom
 wordlist from the site's own vocabulary — the product names, local jargon and
 in-house terms that people actually base passwords on, and that generic lists
@@ -23,14 +72,6 @@ It is a single static Go binary — no runtime to install — built by hand on t
 standard library (plus `golang.org/x/net` for correct HTML parsing and
 public-suffix scoping). No scraping framework; see
 [Why by hand](#why-by-hand--not-cewl-not-colly).
-
-## ⚠️ Authorized use only
-
-Use `kyoshin` **only** against systems you own or have explicit written
-permission to test. Crawling or attacking systems without authorization is
-illegal in most jurisdictions. Default to polite rate limiting (`-delay`) and
-consider the load you place on a target. You alone are responsible for how you
-use this tool.
 
 ## Install
 
